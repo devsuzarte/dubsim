@@ -36,4 +36,4 @@ Pré-requisitos para compilar e rodar o app (ADR-0011):
 3. Rust (rustup).
 4. Node.js LTS.
 
-Recomendado manter o repositório fora do OneDrive (por exemplo `C:\dev\dubsim`).
+Pasta do repositório: `D:\dev\dubsim` (fora do OneDrive). **[Aprovado]** em 29/11/2026.

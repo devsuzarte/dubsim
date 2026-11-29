@@ -9,7 +9,7 @@ parte que só pode ser feita no seu PC Windows; **Aberto** = depende de decisão
 
 | Grupo | Situação |
 |---|---|
-| 1. Repositório e ambiente | 1.1 Aberto (pasta fora do OneDrive), 1.2 Feito (Git local, branch main, sem remoto), 1.3 Windows |
+| 1. Repositório e ambiente | 1.1 Feito (`D:\dev\dubsim`, 29/11/2026), 1.2 Feito (Git local, branch main, sem remoto), 1.3 Windows |
 | 2. Núcleo de sessão (`dubsim-session`) | Feito |
 | 3. Transporte (`dubsim-transport`) | Feito |
 | 4. Suíte de contrato (`dubsim-contract-tests`) | Feito (12 testes) |
@@ -61,7 +61,6 @@ Esses números não substituem as medições do ADR-0006, que precisam ser feita
 
 ## Pendências de decisão
 
-- Pasta definitiva fora do OneDrive (a sincronização do OneDrive atrapalha `target/` e `node_modules/`). **[Proposta]**
 - Repositório remoto (hoje: só Git local, conforme "Sem repositório").
 - Idioma português do instalador NSIS. **[A verificar]**
 - Origem do conteúdo de cenas (pergunta Q2 do planejamento).

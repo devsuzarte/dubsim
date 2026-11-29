@@ -78,7 +78,7 @@ NSIS do Tauri com `installMode` por usuário, que instala em `%LOCALAPPDATA%` **
 ### 12. Ambiente de desenvolvimento
 - Para compilar e rodar o app no Windows: **Microsoft C++ Build Tools** com a carga "Desktop development with C++", **WebView2** e **Rust** **[Verificado]**, mais **Node.js LTS** para a interface.
 - Fluxo de trabalho: os crates do núcleo são escritos e testados no ambiente Linux do assistente; o build e a execução do app Windows acontecem no PC do desenvolvedor ou no job Windows do CI.
-- Recomendação: manter o repositório **fora do OneDrive** (por exemplo `C:\dev\dubsim`), porque `target/` e `node_modules/` geram dezenas de milhares de arquivos que o OneDrive tenta sincronizar. **[Avaliação]**
+- Recomendação: manter o repositório **fora do OneDrive** (por exemplo `C:\dev\dubsim`), porque `target/` e `node_modules/` geram dezenas de milhares de arquivos que o OneDrive tenta sincronizar. **[Avaliação]** Pasta adotada: `D:\dev\dubsim`. **[Aprovado]** em 29/11/2026, por falta de espaço no C:.
 
 ## Consequências
 - Toda regra de negócio tem teste em Rust; a interface pode ser refeita sem perder regras.
