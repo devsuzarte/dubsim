@@ -1,0 +1,24 @@
+# V7 — Protótipo descartável de LAN: envio de takes com SHA-256 entre dois computadores.
+# Projeto Cargo independente: o workspace raiz exclui `spikes/`.
+[package]
+name = "v7-lan"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "UNLICENSED"
+description = "Validação V7 (C6): 20 takes íntegros entre 2 computadores, com descoberta por UDP"
+
+[workspace]
+
+[lib]
+name = "v7_lan"
+path = "src/lib.rs"
+
+[[bin]]
+name = "v7-lan"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

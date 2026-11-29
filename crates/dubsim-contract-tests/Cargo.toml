@@ -1,0 +1,15 @@
+[package]
+name = "dubsim-contract-tests"
+description = "Suíte de contrato: regras de sessão executadas sobre cada transporte (RF-SES-01, 04, 06, 08)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+dubsim-domain.workspace = true
+dubsim-session.workspace = true
+dubsim-transport.workspace = true
+serde_json.workspace = true
+serde.workspace = true

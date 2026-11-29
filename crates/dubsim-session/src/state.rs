@@ -1,0 +1,211 @@
+//! Estado da sessão e aplicação de eventos, compartilhados por host e réplica.
+//!
+//! O host valida o comando, gera eventos e os aplica com [`SessionData::apply`];
+//! a réplica aplica os mesmos eventos com a mesma função. Por isso a `view()` dos
+//! dois é idêntica depois de aplicados os mesmos eventos (RF-SES-04).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use dubsim_domain::{Character, CharacterId, ParticipantId, Script, SessionId};
+
+use crate::{
+    DeliveredTake, Event, ParticipantView, ReplicaError, SessionState, SessionView,
+    PROTOCOL_VERSION,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionData {
+    pub session_id: SessionId,
+    pub script: Script,
+    pub host: ParticipantId,
+    pub max_participants: u32,
+    pub participants: Vec<ParticipantView>,
+    pub state: SessionState,
+    pub assignments: BTreeMap<CharacterId, ParticipantId>,
+    pub excluded: BTreeSet<CharacterId>,
+    pub finished: BTreeSet<ParticipantId>,
+    pub takes: Vec<DeliveredTake>,
+    pub consolidation: Option<crate::ConsolidationReport>,
+    pub applied_events: u64,
+}
+
+fn inconsistent(event: &Event, reason: impl Into<String>) -> ReplicaError {
+    ReplicaError::Inconsistent {
+        event: event.name().to_string(),
+        reason: reason.into(),
+    }
+}
+
+impl SessionData {
+    /// Cria o estado a partir do evento `SessionCreated`.
+    pub fn from_created(event: &Event) -> Result<Self, ReplicaError> {
+        match event {
+            Event::SessionCreated {
+                session_id,
+                protocol_version,
+                script,
+                host,
+                host_name,
+                max_participants,
+            } => {
+                if *protocol_version != PROTOCOL_VERSION {
+                    return Err(ReplicaError::IncompatibleVersion {
+                        local: PROTOCOL_VERSION,
+                        remote: *protocol_version,
+                    });
+                }
+                Ok(SessionData {
+                    session_id: session_id.clone(),
+                    script: script.clone(),
+                    host: host.clone(),
+                    max_participants: *max_participants,
+                    participants: vec![ParticipantView {
+                        id: host.clone(),
+                        name: host_name.clone(),
+                    }],
+                    state: SessionState::Lobby,
+                    assignments: BTreeMap::new(),
+                    excluded: BTreeSet::new(),
+                    finished: BTreeSet::new(),
+                    takes: Vec::new(),
+                    consolidation: None,
+                    applied_events: 1,
+                })
+            }
+            _ => Err(ReplicaError::MissingSessionCreated {
+                received: event.name().to_string(),
+            }),
+        }
+    }
+
+    pub fn is_participant(&self, id: &ParticipantId) -> bool {
+        self.participants.iter().any(|p| &p.id == id)
+    }
+
+    pub fn participant_name<'a>(&'a self, id: &'a ParticipantId) -> &'a str {
+        self.participants
+            .iter()
+            .find(|p| &p.id == id)
+            .map(|p| p.name.as_str())
+            .unwrap_or(id.as_str())
+    }
+
+    pub fn character(&self, id: &CharacterId) -> Option<&Character> {
+        self.script.character(id)
+    }
+
+    /// Personagens do participante, na ordem do roteiro.
+    pub fn characters_of(&self, participant: &ParticipantId) -> Vec<CharacterId> {
+        self.script
+            .characters
+            .iter()
+            .filter(|c| self.assignments.get(&c.id) == Some(participant))
+            .map(|c| c.id.clone())
+            .collect()
+    }
+
+    /// Aplica um evento. Falha (sem alterar o estado) se o evento não for
+    /// coerente com o estado atual — sinal de réplica fora de sincronia.
+    pub fn apply(&mut self, event: &Event) -> Result<(), ReplicaError> {
+        match event {
+            Event::SessionCreated { .. } => return Err(ReplicaError::UnexpectedSessionCreated),
+            Event::ParticipantJoined { participant, name } => {
+                if self.is_participant(participant) {
+                    return Err(inconsistent(
+                        event,
+                        format!("«{participant}» já está na sessão"),
+                    ));
+                }
+                self.participants.push(ParticipantView {
+                    id: participant.clone(),
+                    name: name.clone(),
+                });
+            }
+            Event::ParticipantLeft { participant, .. } => {
+                if !self.is_participant(participant) {
+                    return Err(inconsistent(
+                        event,
+                        format!("«{participant}» não está na sessão"),
+                    ));
+                }
+                self.participants.retain(|p| &p.id != participant);
+                self.finished.remove(participant);
+                self.assignments.retain(|_, owner| owner != participant);
+            }
+            Event::StateChanged { from, to } => {
+                if *from != self.state {
+                    return Err(inconsistent(
+                        event,
+                        format!(
+                            "estado atual é {:?}, evento parte de {:?}",
+                            self.state, from
+                        ),
+                    ));
+                }
+                self.state = *to;
+            }
+            Event::CharacterAssigned {
+                character,
+                participant,
+            } => {
+                if self.character(character).is_none() {
+                    return Err(inconsistent(
+                        event,
+                        format!("personagem «{character}» não existe"),
+                    ));
+                }
+                if !self.is_participant(participant) {
+                    return Err(inconsistent(
+                        event,
+                        format!("«{participant}» não está na sessão"),
+                    ));
+                }
+                self.assignments
+                    .insert(character.clone(), participant.clone());
+            }
+            Event::CharacterReleased { character, .. } => {
+                if self.assignments.remove(character).is_none() {
+                    return Err(inconsistent(
+                        event,
+                        format!("personagem «{character}» sem dono"),
+                    ));
+                }
+            }
+            Event::CharacterExcluded { character } => {
+                self.excluded.insert(character.clone());
+            }
+            Event::CharacterIncluded { character } => {
+                self.excluded.remove(character);
+            }
+            Event::TakeDelivered { take } => {
+                self.takes.push(take.clone());
+            }
+            Event::ParticipantFinished { participant } => {
+                self.finished.insert(participant.clone());
+            }
+            Event::SessionConsolidated { report } => {
+                self.consolidation = Some(report.clone());
+            }
+        }
+        self.applied_events += 1;
+        Ok(())
+    }
+
+    pub fn view(&self) -> SessionView {
+        SessionView {
+            session_id: self.session_id.clone(),
+            protocol_version: PROTOCOL_VERSION,
+            scene: self.script.scene.clone(),
+            state: self.state,
+            host: self.host.clone(),
+            participants: self.participants.clone(),
+            assignments: self.assignments.clone(),
+            max_participants: self.max_participants,
+            excluded: self.excluded.clone(),
+            finished: self.finished.clone(),
+            takes: self.takes.clone(),
+            consolidation: self.consolidation.clone(),
+            applied_events: self.applied_events,
+        }
+    }
+}

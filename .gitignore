@@ -1,0 +1,18 @@
+# Rust
+target/
+**/target/
+# Node / interface
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+# Binários externos (FFmpeg etc.) baixados para sidecar
+apps/desktop/src-tauri/binaries/*
+!apps/desktop/src-tauri/binaries/README.md
+spikes/**/bin/
+# Saídas de medição e mídia gerada
+spikes/**/out/
+*.log
+# Sistema
+.DS_Store
+Thumbs.db

@@ -1,0 +1,24 @@
+[package]
+name = "dubsim-desktop"
+description = "Shell Tauri do Simulador de Dublagem: comandos, eventos e injeção dos adaptadores (ADR-0011)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# Nome diferente do binário para evitar conflito de nomes no Windows
+# (mesmo padrão do modelo oficial do Tauri 2).
+name = "dubsim_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+dubsim-domain.workspace = true
+dubsim-session.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }

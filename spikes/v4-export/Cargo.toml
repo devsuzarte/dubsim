@@ -1,0 +1,24 @@
+[package]
+name = "v4-export"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "V4 (Fase 0): mixagem + exportação MP4 com FFmpeg LGPL como processo externo (C5, RF-PRJ-06)"
+
+# Projeto independente: não herda o workspace da raiz (que exclui spikes/).
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "v4-export"
+path = "src/main.rs"
+
+[dependencies]
+hound = "3.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }

@@ -1,0 +1,21 @@
+[package]
+name = "v1-video-sync"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "V1 (Fase 0): vídeo H.264 no WebView2 escravizado ao relógio de áudio do cpal (C2)"
+
+# Projeto independente: não herda o workspace da raiz (que exclui spikes/).
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cpal = "0.18"
+hound = "3.5"
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }

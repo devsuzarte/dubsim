@@ -1,0 +1,50 @@
+schema: spec-driven
+
+context: |
+  Language: pt-BR
+  All artifacts must be written in pt-BR.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  Projeto: Simulador de Dublagem (dubsim). Aplicativo desktop em que jogadores
+  dublam cenas de vídeo: escolhem personagens, gravam falas sincronizadas,
+  ajustam num editor simplificado e recebem pontuação, desafios e progressão.
+
+  Decisões aprovadas em 28/11/2026 (definitivas):
+  - Experiência híbrida: estúdio de dublagem + editor simplificado + jogo,
+    com gamificação, desafios, pontuação, progressão e histórico. O editor tem
+    controle real, sem a complexidade de Premiere ou DaVinci Resolve.
+  - Plataforma do MVP: Windows 10 e 11, instalador próprio, áudio, vídeo,
+    multiplayer local e LAN. Arquitetura preparada para Linux e macOS.
+  - Multiplayer: mesmo computador (2 jogadores) e LAN (host + participantes),
+    com a lógica de sessão separada do transporte.
+  - Efeitos de voz nativos (autotune, reverb, compressor), aplicados na criação
+    do clipe e antes da publicação. Plugins de terceiros (VST3/CLAP): pós-MVP.
+  - Tecnologia: Tauri 2. Interface React + TypeScript (só apresentação);
+    domínio, sessão, áudio, efeitos, pontuação, projeto, exportação e rede em
+    Rust (docs/adr/ADR-0011-arquitetura-de-implementacao-tauri.md).
+
+  Documentação: docs/00 a docs/08 e docs/adr/.
+
+rules:
+  proposal:
+    - Citar as fases do roadmap (docs/04-mvp-e-roadmap.md) afetadas
+    - Dizer explicitamente o que fica fora do escopo
+  specs:
+    - Usar IDs de requisito no formato RF-<CAP>-NN ou RNF-<CAP>-NN no nome do requisito
+    - Não contradizer as decisões aprovadas listadas no contexto
+    - Não nomear bibliotecas ou frameworks nas specs; escolhas técnicas ficam no design e nos ADRs
+  design:
+    - Toda regra de sessão passa pelo núcleo de sessão; nenhum modo pode contornar o núcleo
+    - Código de domínio, sessão e pontuação não usa APIs exclusivas do Windows
+    - Regras de negócio ficam em Rust; a interface TypeScript não decide regras
+  tasks:
+    - Cada tarefa diz como verificar a conclusão
+    - Atualizar docs/01-requisitos.md quando requisitos forem criados, alterados ou removidos
+
+operations:
+  apply:
+    guidance:
+      - Não implementar funcionalidades fora da change em aplicação
+  archive:
+    guidance:
+      - Conferir que docs/01-requisitos.md e docs/05-criterios-de-aceitacao.md estão coerentes com as specs arquivadas

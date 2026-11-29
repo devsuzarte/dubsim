@@ -1,0 +1,43 @@
+{
+  "versao": 1,
+  "efeitos": [
+    {
+      "id": "autotune",
+      "bypass": false,
+      "tipo": "autotune",
+      "parametros": {
+        "tonica": "C",
+        "escala": "maior",
+        "velocidade": 0.8,
+        "intensidade": 1.0,
+        "freq_min_hz": 70.0,
+        "freq_max_hz": 1000.0,
+        "limiar_yin": 0.15
+      }
+    },
+    {
+      "id": "compressor",
+      "bypass": false,
+      "tipo": "compressor",
+      "parametros": {
+        "limiar_db": -18.0,
+        "razao": 3.0,
+        "ganho_db": 3.0,
+        "ataque_ms": 10.0,
+        "liberacao_ms": 120.0,
+        "joelho_db": 6.0
+      }
+    },
+    {
+      "id": "reverb",
+      "bypass": false,
+      "tipo": "reverb",
+      "parametros": {
+        "tamanho": 0.5,
+        "amortecimento": 0.5,
+        "mistura": 0.25,
+        "pre_atraso_ms": 10.0
+      }
+    }
+  ]
+}

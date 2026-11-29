@@ -1,0 +1,42 @@
+# V5 — Protótipo descartável de efeitos de voz (compressor, reverb, autotune).
+# Projeto Cargo independente: o workspace raiz exclui `spikes/`.
+[package]
+name = "v5-effects"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "UNLICENSED"
+description = "Validação V5 (C12, C14): efeitos nativos em Rust, render em blocos x offline"
+
+[workspace]
+
+[lib]
+name = "v5_effects"
+path = "src/lib.rs"
+
+[[bin]]
+name = "carga"
+path = "src/bin/carga.rs"
+
+[[bin]]
+name = "aplicar"
+path = "src/bin/aplicar.rs"
+
+[dependencies]
+# Todas com licença permissiva (MIT e/ou Apache-2.0); nenhuma copyleft.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rustfft = "6"
+hound = "3"
+
+[profile.release]
+debug = false
+opt-level = 3
+
+# Os testes de autotune e de -60 dB processam alguns segundos de áudio;
+# otimizar o perfil de teste mantém `cargo test` rápido.
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3

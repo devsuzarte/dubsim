@@ -1,0 +1,15 @@
+[package]
+name = "v3-hotplug"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "V3 (Fase 0): conexão e remoção de dispositivos a quente com cpal (C4, RF-AUD-04)"
+
+# Projeto independente: não herda o workspace da raiz (que exclui spikes/).
+[workspace]
+
+[dependencies]
+cpal = "0.18"
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+anyhow = "1"

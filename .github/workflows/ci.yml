@@ -1,0 +1,52 @@
+# CI do Simulador de Dublagem (tarefa 7.1).
+# O projeto ainda não tem repositório remoto: este arquivo fica pronto para quando
+# houver. Até lá, use scripts/verificar.ps1 no Windows, que faz as mesmas etapas.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  core:
+    name: Núcleo (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Formatação
+        run: cargo fmt --all -- --check
+      - name: Lint do núcleo
+        run: cargo clippy -p dubsim-domain -p dubsim-session -p dubsim-transport -p dubsim-contract-tests --all-targets -- -D warnings
+      - name: Testes do núcleo (default-members, sem bibliotecas de interface)
+        run: cargo test
+
+  desktop:
+    name: App desktop (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Lint do shell Tauri
+        run: cargo clippy -p dubsim-desktop -- -D warnings
+      - name: Build e instalador NSIS
+        run: npm run tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows
+          path: target/release/bundle/nsis/*.exe

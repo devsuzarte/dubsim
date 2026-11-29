@@ -1,0 +1,143 @@
+//! Comandos: intenções de um participante, validadas pelo host (RF-SES-04).
+//!
+//! O remetente não faz parte do comando: ele é informado pelo transporte em
+//! [`crate::HostSession::handle`] (`from`).
+
+use dubsim_domain::{CharacterId, LineId, ParticipantId, TakeId};
+use serde::{Deserialize, Serialize};
+
+use crate::SessionState;
+
+/// Comando enviado ao host. Em JSON: `{"type": "claim_character", "character": "capita"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Command {
+    /// Pedido de entrada na sessão (lobby ou seleção de personagens).
+    /// `participant` precisa ser o próprio remetente.
+    Join {
+        participant: ParticipantId,
+        name: String,
+        protocol_version: u32,
+    },
+    /// O remetente sai da sessão (RF-SES-11). O host usa `Close`.
+    Leave,
+    /// O host remove um participante (RF-SES-11).
+    Kick { target: ParticipantId },
+    /// O host abre a seleção de personagens.
+    StartCharacterSelection,
+    /// O remetente pede um personagem livre.
+    ClaimCharacter { character: CharacterId },
+    /// O dono (ou o host) libera um personagem.
+    ReleaseCharacter { character: CharacterId },
+    /// O host atribui um personagem livre a um participante.
+    AssignCharacter {
+        character: CharacterId,
+        participant: ParticipantId,
+    },
+    /// O host marca um personagem livre como fora da sessão.
+    ExcludeCharacter { character: CharacterId },
+    /// O host desfaz a exclusão de um personagem.
+    IncludeCharacter { character: CharacterId },
+    /// O host inicia a gravação (todos os personagens atribuídos ou excluídos).
+    StartRecording,
+    /// Só o host emite, depois de verificar que o arquivo do take chegou
+    /// íntegro (RF-SES-08). `sha256` em hexadecimal (64 dígitos).
+    RecordTakeDelivered {
+        line: LineId,
+        take: TakeId,
+        participant: ParticipantId,
+        sha256: String,
+    },
+    /// O remetente terminou de gravar.
+    FinishRecording,
+    /// O host encerra a gravação; falas sem take ficam vazias (RF-SES-09).
+    EndRecording,
+    /// O host conclui a revisão e a sessão vai para resultados.
+    ConcludeReview,
+    /// O host encerra a sessão (de qualquer estado, exceto encerrada).
+    Close,
+}
+
+impl Command {
+    /// Nome estável (snake_case, igual ao campo `type` do JSON).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Join { .. } => "join",
+            Command::Leave => "leave",
+            Command::Kick { .. } => "kick",
+            Command::StartCharacterSelection => "start_character_selection",
+            Command::ClaimCharacter { .. } => "claim_character",
+            Command::ReleaseCharacter { .. } => "release_character",
+            Command::AssignCharacter { .. } => "assign_character",
+            Command::ExcludeCharacter { .. } => "exclude_character",
+            Command::IncludeCharacter { .. } => "include_character",
+            Command::StartRecording => "start_recording",
+            Command::RecordTakeDelivered { .. } => "record_take_delivered",
+            Command::FinishRecording => "finish_recording",
+            Command::EndRecording => "end_recording",
+            Command::ConcludeReview => "conclude_review",
+            Command::Close => "close",
+        }
+    }
+
+    /// Descrição curta em pt-BR, usada nas mensagens de recusa.
+    pub fn label_pt(&self) -> &'static str {
+        match self {
+            Command::Join { .. } => "entrar na sessão",
+            Command::Leave => "sair da sessão",
+            Command::Kick { .. } => "remover participante",
+            Command::StartCharacterSelection => "iniciar a seleção de personagens",
+            Command::ClaimCharacter { .. } => "escolher personagem",
+            Command::ReleaseCharacter { .. } => "liberar personagem",
+            Command::AssignCharacter { .. } => "atribuir personagem",
+            Command::ExcludeCharacter { .. } => "marcar personagem como fora da sessão",
+            Command::IncludeCharacter { .. } => "incluir personagem de volta",
+            Command::StartRecording => "iniciar a gravação",
+            Command::RecordTakeDelivered { .. } => "registrar take entregue",
+            Command::FinishRecording => "concluir a gravação",
+            Command::EndRecording => "encerrar a gravação",
+            Command::ConcludeReview => "concluir a revisão",
+            Command::Close => "encerrar a sessão",
+        }
+    }
+
+    /// Se o comando é exclusivo do host.
+    pub fn is_host_only(&self) -> bool {
+        matches!(
+            self,
+            Command::Kick { .. }
+                | Command::StartCharacterSelection
+                | Command::AssignCharacter { .. }
+                | Command::ExcludeCharacter { .. }
+                | Command::IncludeCharacter { .. }
+                | Command::StartRecording
+                | Command::RecordTakeDelivered { .. }
+                | Command::EndRecording
+                | Command::ConcludeReview
+                | Command::Close
+        )
+    }
+
+    /// Se o comando é permitido no estado (RF-SES-03). A interface pode usar
+    /// para habilitar botões; o host recusa com `invalid_state` quando é falso.
+    pub fn is_allowed_in(&self, state: SessionState) -> bool {
+        use SessionState as S;
+        match self {
+            Command::Join { .. } => matches!(state, S::Lobby | S::CharacterSelection),
+            Command::Leave | Command::Kick { .. } | Command::Close => state != S::Closed,
+            Command::StartCharacterSelection => state == S::Lobby,
+            Command::ClaimCharacter { .. }
+            | Command::ReleaseCharacter { .. }
+            | Command::AssignCharacter { .. }
+            | Command::ExcludeCharacter { .. }
+            | Command::IncludeCharacter { .. } => {
+                matches!(state, S::CharacterSelection | S::Recording)
+            }
+            Command::StartRecording => state == S::CharacterSelection,
+            Command::RecordTakeDelivered { .. }
+            | Command::FinishRecording
+            | Command::EndRecording => state == S::Recording,
+            Command::ConcludeReview => state == S::Review,
+        }
+    }
+}

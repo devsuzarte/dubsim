@@ -1,0 +1,140 @@
+/*
+ * Estilos do Hub mínimo.
+ * RNF-WIN-09: só unidades relativas (rem, em, %, ch) para acompanhar a escala
+ * do Windows de 100% a 200%; layout flexível sem rolagem horizontal a partir de 1280x720.
+ * Contraste de texto >= 4,5:1 (docs/03-design-interface.md §9).
+ */
+:root {
+  --cor-fundo: #14161c;
+  --cor-superficie: #1f232c;
+  --cor-borda: #3a4050;
+  --cor-texto: #f2f3f5; /* sobre --cor-fundo: ~16:1 */
+  --cor-texto-suave: #b9bfcc; /* sobre --cor-superficie: ~8:1 */
+  --cor-destaque: #ffc94d; /* botão principal, texto escuro sobre ele: ~12:1 */
+  --cor-destaque-texto: #1a1300;
+  --cor-erro: #ff9b9b; /* sobre --cor-fundo: ~8:1 */
+  --raio: 0.5rem;
+
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 100%;
+  line-height: 1.5;
+  color: var(--cor-texto);
+  background: var(--cor-fundo);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+.hub {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: clamp(1rem, 4vw, 3rem);
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.hub__topo h1 {
+  margin: 0;
+  font-size: 2rem;
+}
+
+.hub__subtitulo {
+  margin: 0.25rem 0 0;
+  color: var(--cor-texto-suave);
+}
+
+.hub__acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.botao {
+  font: inherit;
+  font-size: 1.125rem;
+  font-weight: 600;
+  padding: 0.75em 1.5em;
+  min-height: 2.75rem;
+  border-radius: var(--raio);
+  border: 0.125rem solid transparent;
+  cursor: pointer;
+}
+
+.botao--principal {
+  background: var(--cor-destaque);
+  color: var(--cor-destaque-texto);
+}
+
+.botao:disabled {
+  cursor: progress;
+  opacity: 0.75;
+}
+
+.botao:focus-visible {
+  outline: 0.1875rem solid var(--cor-texto);
+  outline-offset: 0.1875rem;
+}
+
+.hub__erro {
+  margin: 0;
+  color: var(--cor-erro);
+}
+
+.sessao {
+  background: var(--cor-superficie);
+  border: 0.0625rem solid var(--cor-borda);
+  border-radius: var(--raio);
+  padding: 1.25rem 1.5rem;
+}
+
+.sessao h2 {
+  margin: 0 0 1rem;
+  font-size: 1.25rem;
+}
+
+.sessao__dados {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem 2rem;
+}
+
+.sessao__dados dt {
+  color: var(--cor-texto-suave);
+  font-size: 0.875rem;
+}
+
+.sessao__dados dd {
+  margin: 0.125rem 0 0;
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.sessao__participantes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.selo {
+  margin-left: 0.5em;
+  padding: 0.05em 0.5em;
+  border: 0.0625rem solid var(--cor-borda);
+  border-radius: 1em;
+  font-size: 0.8125rem;
+  color: var(--cor-texto-suave);
+}
+
+code {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 0.9em;
+}

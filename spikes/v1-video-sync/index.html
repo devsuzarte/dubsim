@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>V1 — Sincronia de vídeo</title>
+    <style>
+      :root { font-family: "Segoe UI", system-ui, sans-serif; color: #e8e8ee; background: #15161c; }
+      body { margin: 0; padding: 16px 20px; }
+      h1 { font-size: 18px; margin: 0 0 12px; font-weight: 600; }
+      .linha { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+      input[type="text"] { flex: 1; min-width: 420px; background: #23252f; color: inherit; border: 1px solid #3a3d4a; padding: 6px 8px; border-radius: 4px; }
+      button, select { background: #2d3140; color: inherit; border: 1px solid #454a5e; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
+      button:disabled { opacity: 0.45; cursor: default; }
+      button.principal { background: #2f5d9e; border-color: #3d73bf; }
+      .grade { display: grid; grid-template-columns: minmax(0, 960px) 1fr; gap: 16px; }
+      video { width: 100%; background: #000; display: block; }
+      .painel { background: #1d1f27; border: 1px solid #2c2f3b; border-radius: 6px; padding: 10px 12px; font-size: 13px; }
+      .painel dt { color: #9ba0b4; } .painel dd { margin: 0 0 6px; font-variant-numeric: tabular-nums; }
+      pre { white-space: pre-wrap; font-size: 12px; background: #101116; border: 1px solid #2c2f3b; padding: 10px; border-radius: 6px; max-height: 360px; overflow: auto; }
+      .ok { color: #6fd68b; } .falha { color: #ff7a7a; }
+    </style>
+  </head>
+  <body>
+    <h1>V1 — Vídeo escravizado ao relógio de áudio (C2)</h1>
+    <div class="linha">
+      <label for="pasta">Pasta da cena</label>
+      <input id="pasta" type="text" />
+      <button id="abrir" class="principal">Abrir cena</button>
+    </div>
+    <div class="linha">
+      <button id="tocar" disabled>Tocar</button>
+      <button id="pausar" disabled>Pausar</button>
+      <label>Correção
+        <select id="modo">
+          <option value="hibrido">híbrida (taxa + seek &gt; 4 quadros)</option>
+          <option value="seek">só seek (&gt; meio quadro)</option>
+          <option value="taxa">só taxa (playbackRate)</option>
+        </select>
+      </label>
+      <label><input id="gravar" type="checkbox" /> simular gravação (abre a entrada padrão)</label>
+      <button id="seeks" disabled>Teste de 50 seeks</button>
+      <button id="tres" disabled>Teste de reprodução completa (3 min)</button>
+    </div>
+    <div class="grade">
+      <video id="video" muted playsinline preload="auto"></video>
+      <div class="painel">
+        <dl>
+          <dt>Relógio de áudio (Rust)</dt><dd id="pAudio">—</dd>
+          <dt>Quadro exibido (mediaTime)</dt><dd id="pVideo">—</dd>
+          <dt>Dessincronia (áudio − centro do quadro)</dt><dd id="pDif">—</dd>
+          <dt>playbackRate / correções</dt><dd id="pTaxa">—</dd>
+          <dt>Quadros descartados (getVideoPlaybackQuality)</dt><dd id="pQual">—</dd>
+          <dt>Latência de saída informada / falhas de buffer</dt><dd id="pLat">—</dd>
+          <dt>Ambiente</dt><dd id="pAmb">—</dd>
+        </dl>
+      </div>
+    </div>
+    <h1 style="margin-top: 14px">Resultado</h1>
+    <pre id="saida">Abra a cena para começar.</pre>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

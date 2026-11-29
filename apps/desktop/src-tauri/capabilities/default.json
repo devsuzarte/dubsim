@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissões da janela principal: núcleo do Tauri (inclui ouvir eventos). Comandos do app são liberados pelo invoke_handler.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

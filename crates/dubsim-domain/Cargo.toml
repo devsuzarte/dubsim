@@ -1,0 +1,14 @@
+[package]
+name = "dubsim-domain"
+description = "Tipos puros do domínio do Simulador de Dublagem (cena, fala, personagem, take). Sem I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

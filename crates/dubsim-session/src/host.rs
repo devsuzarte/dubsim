@@ -1,0 +1,610 @@
+//! Sessão do host: fonte da verdade (RF-SES-04).
+//!
+//! `handle` valida o comando contra o estado e as regras e, só se tudo passar,
+//! gera os eventos e os aplica. Uma recusa nunca altera o estado (RF-SES-03).
+
+use dubsim_domain::{CharacterId, LineId, ParticipantId, Script, SessionId, TakeId};
+use serde::{Deserialize, Serialize};
+
+use crate::state::SessionData;
+use crate::{
+    check_protocol_version, Command, CommandEnvelope, ConsolidationReport, ConsolidationTrigger,
+    DeliveredTake, Envelope, Event, EventEnvelope, FilledLine, LeaveReason, Rejection,
+    RejectionCode, SessionState, SessionView, PROTOCOL_VERSION,
+};
+
+/// Limite padrão de participantes no multiplayer (host incluído).
+pub const DEFAULT_MAX_PARTICIPANTS: u32 = 4;
+
+/// Configuração da sessão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionConfig {
+    /// Máximo de participantes, host incluído (mínimo 1).
+    pub max_participants: u32,
+}
+
+impl SessionConfig {
+    /// Single player: 1 participante, que é o host (RF-SES-02).
+    pub fn single_player() -> Self {
+        Self {
+            max_participants: 1,
+        }
+    }
+
+    /// Multiplayer com o limite padrão ([`DEFAULT_MAX_PARTICIPANTS`]).
+    pub fn multiplayer() -> Self {
+        Self {
+            max_participants: DEFAULT_MAX_PARTICIPANTS,
+        }
+    }
+}
+
+impl Default for SessionConfig {
+    fn default() -> Self {
+        Self::multiplayer()
+    }
+}
+
+/// CONTRATO: sessão mantida pelo host (fonte da verdade, RF-SES-04).
+#[derive(Debug, Clone)]
+pub struct HostSession {
+    data: SessionData,
+    history: Vec<Event>,
+}
+
+fn reject(code: RejectionCode, message: impl Into<String>) -> Rejection {
+    Rejection::new(code, message)
+}
+
+/// SHA-256 em hexadecimal: 64 dígitos. Devolve em minúsculas.
+fn normalize_sha256(s: &str) -> Option<String> {
+    (s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).then(|| s.to_ascii_lowercase())
+}
+
+impl HostSession {
+    /// Cria a sessão em `lobby` com o host como único participante e devolve os
+    /// eventos iniciais (`SessionCreated`), que devem ir para o log e para as réplicas.
+    ///
+    /// O roteiro deve ter sido validado antes com
+    /// [`dubsim_domain::validate_script`] (RF-DUB-02), ao abrir o pacote da cena.
+    /// `max_participants` menor que 1 é tratado como 1.
+    pub fn new(
+        session_id: SessionId,
+        script: Script,
+        host: ParticipantId,
+        host_name: impl Into<String>,
+        config: SessionConfig,
+    ) -> (Self, Vec<Event>) {
+        let created = Event::SessionCreated {
+            session_id,
+            protocol_version: PROTOCOL_VERSION,
+            script,
+            host,
+            host_name: host_name.into(),
+            max_participants: config.max_participants.max(1),
+        };
+        let data = SessionData::from_created(&created)
+            .expect("SessionCreated gerado pelo host é sempre válido");
+        let history = vec![created];
+        (
+            Self {
+                data,
+                history: history.clone(),
+            },
+            history,
+        )
+    }
+
+    /// Single player: sessão de um participante que é o host (RF-SES-02).
+    pub fn single_player(
+        session_id: SessionId,
+        script: Script,
+        player: ParticipantId,
+        player_name: impl Into<String>,
+    ) -> (Self, Vec<Event>) {
+        Self::new(
+            session_id,
+            script,
+            player,
+            player_name,
+            SessionConfig::single_player(),
+        )
+    }
+
+    /// CONTRATO
+    pub fn view(&self) -> SessionView {
+        self.data.view()
+    }
+
+    /// CONTRATO
+    pub fn script(&self) -> &Script {
+        &self.data.script
+    }
+
+    pub fn state(&self) -> SessionState {
+        self.data.state
+    }
+
+    pub fn session_id(&self) -> &SessionId {
+        &self.data.session_id
+    }
+
+    pub fn host(&self) -> &ParticipantId {
+        &self.data.host
+    }
+
+    pub fn config(&self) -> SessionConfig {
+        SessionConfig {
+            max_participants: self.data.max_participants,
+        }
+    }
+
+    /// Todos os eventos emitidos desde a criação, em ordem. Enviar a quem entra
+    /// depois permite montar a réplica com [`crate::ReplicaSession::from_events`].
+    pub fn history(&self) -> &[Event] {
+        &self.history
+    }
+
+    /// Eventos com `seq` maior que `after_seq`, em envelopes numerados
+    /// (`seq` = posição no histórico, começando em 1). `after_seq = 0` devolve tudo.
+    pub fn event_envelopes_since(&self, after_seq: u64) -> Vec<EventEnvelope> {
+        self.history
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (i as u64 + 1, e))
+            .filter(|(seq, _)| *seq > after_seq)
+            .map(|(seq, e)| Envelope::new(self.data.session_id.clone(), seq, e.clone()))
+            .collect()
+    }
+
+    /// Trata um comando recebido em envelope: confere versão e sessão e chama [`Self::handle`].
+    pub fn handle_envelope(
+        &mut self,
+        from: &ParticipantId,
+        envelope: CommandEnvelope,
+    ) -> Result<Vec<Event>, Rejection> {
+        check_protocol_version(PROTOCOL_VERSION, envelope.protocol_version)?;
+        if envelope.session_id != self.data.session_id {
+            return Err(reject(
+                RejectionCode::WrongSession,
+                format!(
+                    "Mensagem da sessão «{}», mas esta sessão é «{}».",
+                    envelope.session_id, self.data.session_id
+                ),
+            ));
+        }
+        self.handle(from, envelope.payload)
+    }
+
+    /// Valida o comando de `from` e, se aceito, aplica e devolve os eventos gerados.
+    /// Se recusado, o estado não muda.
+    pub fn handle(&mut self, from: &ParticipantId, cmd: Command) -> Result<Vec<Event>, Rejection> {
+        let events = self.plan(from, &cmd)?;
+        for e in &events {
+            self.data
+                .apply(e)
+                .expect("evento gerado pelo host é sempre aplicável");
+        }
+        self.history.extend(events.iter().cloned());
+        Ok(events)
+    }
+
+    // ---------------------------------------------------------------- regras
+
+    fn plan(&self, from: &ParticipantId, cmd: &Command) -> Result<Vec<Event>, Rejection> {
+        if let Command::Join {
+            participant,
+            name,
+            protocol_version,
+        } = cmd
+        {
+            return self.plan_join(from, participant, name, *protocol_version, cmd);
+        }
+        if !self.data.is_participant(from) {
+            return Err(reject(
+                RejectionCode::UnknownParticipant,
+                format!("«{from}» não é participante desta sessão."),
+            ));
+        }
+        self.require_state(cmd)?;
+        if cmd.is_host_only() && from != &self.data.host {
+            return Err(reject(
+                RejectionCode::NotHost,
+                format!("Só o host pode {}.", cmd.label_pt()),
+            ));
+        }
+        match cmd {
+            Command::Join { .. } => unreachable!("tratado acima"),
+            Command::Leave => self.plan_leave(from, LeaveReason::Left),
+            Command::Kick { target } => self.plan_kick(target),
+            Command::StartCharacterSelection => {
+                Ok(vec![self.state_change(SessionState::CharacterSelection)])
+            }
+            Command::ClaimCharacter { character } => self.plan_assign(character, from),
+            Command::AssignCharacter {
+                character,
+                participant,
+            } => {
+                if !self.data.is_participant(participant) {
+                    return Err(reject(
+                        RejectionCode::UnknownParticipant,
+                        format!("«{participant}» não é participante desta sessão."),
+                    ));
+                }
+                self.plan_assign(character, participant)
+            }
+            Command::ReleaseCharacter { character } => self.plan_release(from, character),
+            Command::ExcludeCharacter { character } => self.plan_exclude(character),
+            Command::IncludeCharacter { character } => {
+                let name = self.character_name(character)?;
+                if !self.data.excluded.contains(character) {
+                    return Err(reject(
+                        RejectionCode::CharacterNotExcluded,
+                        format!("O personagem «{name}» não está marcado como fora da sessão."),
+                    ));
+                }
+                Ok(vec![Event::CharacterIncluded {
+                    character: character.clone(),
+                }])
+            }
+            Command::StartRecording => self.plan_start_recording(),
+            Command::RecordTakeDelivered {
+                line,
+                take,
+                participant,
+                sha256,
+            } => self.plan_take_delivered(line, take, participant, sha256),
+            Command::FinishRecording => {
+                if self.data.finished.contains(from) {
+                    return Err(reject(
+                        RejectionCode::AlreadyFinished,
+                        "Você já informou que terminou a gravação.",
+                    ));
+                }
+                let mut events = vec![Event::ParticipantFinished {
+                    participant: from.clone(),
+                }];
+                let all_finished = self
+                    .data
+                    .participants
+                    .iter()
+                    .all(|p| &p.id == from || self.data.finished.contains(&p.id));
+                if all_finished {
+                    events.extend(self.consolidation_events(ConsolidationTrigger::AllFinished));
+                }
+                Ok(events)
+            }
+            Command::EndRecording => Ok(self.consolidation_events(ConsolidationTrigger::HostEnded)),
+            Command::ConcludeReview => Ok(vec![self.state_change(SessionState::Results)]),
+            Command::Close => Ok(vec![self.state_change(SessionState::Closed)]),
+        }
+    }
+
+    fn require_state(&self, cmd: &Command) -> Result<(), Rejection> {
+        if cmd.is_allowed_in(self.data.state) {
+            Ok(())
+        } else {
+            Err(reject(
+                RejectionCode::InvalidState,
+                format!(
+                    "Não é possível {} com a sessão no estado «{}».",
+                    cmd.label_pt(),
+                    self.data.state.label_pt()
+                ),
+            ))
+        }
+    }
+
+    fn state_change(&self, to: SessionState) -> Event {
+        Event::StateChanged {
+            from: self.data.state,
+            to,
+        }
+    }
+
+    fn character_name(&self, character: &CharacterId) -> Result<&str, Rejection> {
+        self.data
+            .character(character)
+            .map(|c| c.name.as_str())
+            .ok_or_else(|| {
+                reject(
+                    RejectionCode::UnknownCharacter,
+                    format!("O personagem «{character}» não existe nesta cena."),
+                )
+            })
+    }
+
+    fn plan_join(
+        &self,
+        from: &ParticipantId,
+        participant: &ParticipantId,
+        name: &str,
+        protocol_version: u32,
+        cmd: &Command,
+    ) -> Result<Vec<Event>, Rejection> {
+        check_protocol_version(PROTOCOL_VERSION, protocol_version)?;
+        if from != participant {
+            return Err(reject(
+                RejectionCode::IdentityMismatch,
+                format!("O pedido de entrada de «{participant}» veio de «{from}»."),
+            ));
+        }
+        self.require_state(cmd)?;
+        if self.data.is_participant(participant) {
+            return Err(reject(
+                RejectionCode::AlreadyJoined,
+                format!("«{participant}» já está na sessão."),
+            ));
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(reject(
+                RejectionCode::InvalidName,
+                "Informe um nome para entrar na sessão.",
+            ));
+        }
+        let max = self.data.max_participants;
+        if self.data.participants.len() as u64 >= u64::from(max) {
+            return Err(reject(
+                RejectionCode::SessionFull,
+                format!("A sessão está cheia: o limite é de {max} participante(s)."),
+            ));
+        }
+        Ok(vec![Event::ParticipantJoined {
+            participant: participant.clone(),
+            name: name.to_string(),
+        }])
+    }
+
+    fn plan_leave(
+        &self,
+        who: &ParticipantId,
+        reason: LeaveReason,
+    ) -> Result<Vec<Event>, Rejection> {
+        if who == &self.data.host {
+            return Err(reject(
+                RejectionCode::HostCannotLeave,
+                "O host não sai da sessão; para terminar, encerre a sessão.",
+            ));
+        }
+        let mut events: Vec<Event> = self
+            .data
+            .characters_of(who)
+            .into_iter()
+            .map(|character| Event::CharacterReleased {
+                character,
+                participant: who.clone(),
+            })
+            .collect();
+        events.push(Event::ParticipantLeft {
+            participant: who.clone(),
+            reason,
+        });
+        // Se todos os que ficaram já tinham terminado, a gravação se consolida.
+        if self.data.state == SessionState::Recording {
+            let remaining_all_finished = self
+                .data
+                .participants
+                .iter()
+                .filter(|p| &p.id != who)
+                .all(|p| self.data.finished.contains(&p.id));
+            if remaining_all_finished {
+                events.extend(self.consolidation_events(ConsolidationTrigger::AllFinished));
+            }
+        }
+        Ok(events)
+    }
+
+    fn plan_kick(&self, target: &ParticipantId) -> Result<Vec<Event>, Rejection> {
+        if target == &self.data.host {
+            return Err(reject(
+                RejectionCode::CannotKickHost,
+                "O host não pode ser removido.",
+            ));
+        }
+        if !self.data.is_participant(target) {
+            return Err(reject(
+                RejectionCode::UnknownParticipant,
+                format!("«{target}» não é participante desta sessão."),
+            ));
+        }
+        self.plan_leave(target, LeaveReason::Kicked)
+    }
+
+    fn plan_assign(
+        &self,
+        character: &CharacterId,
+        participant: &ParticipantId,
+    ) -> Result<Vec<Event>, Rejection> {
+        let name = self.character_name(character)?;
+        if self.data.excluded.contains(character) {
+            return Err(reject(
+                RejectionCode::CharacterExcluded,
+                format!("O personagem «{name}» está marcado como fora da sessão."),
+            ));
+        }
+        match self.data.assignments.get(character) {
+            Some(owner) if owner == participant => Err(reject(
+                RejectionCode::AlreadyOwner,
+                format!(
+                    "O personagem «{name}» já é de «{}».",
+                    self.data.participant_name(owner)
+                ),
+            )),
+            Some(owner) => Err(reject(
+                RejectionCode::CharacterTaken,
+                format!(
+                    "O personagem «{name}» já é de «{}».",
+                    self.data.participant_name(owner)
+                ),
+            )),
+            None => Ok(vec![Event::CharacterAssigned {
+                character: character.clone(),
+                participant: participant.clone(),
+            }]),
+        }
+    }
+
+    fn plan_release(
+        &self,
+        from: &ParticipantId,
+        character: &CharacterId,
+    ) -> Result<Vec<Event>, Rejection> {
+        let name = self.character_name(character)?;
+        let Some(owner) = self.data.assignments.get(character) else {
+            return Err(reject(
+                RejectionCode::CharacterNotAssigned,
+                format!("O personagem «{name}» não tem dono."),
+            ));
+        };
+        if owner != from && from != &self.data.host {
+            return Err(reject(
+                RejectionCode::NotCharacterOwner,
+                format!("O personagem «{name}» não é seu."),
+            ));
+        }
+        Ok(vec![Event::CharacterReleased {
+            character: character.clone(),
+            participant: owner.clone(),
+        }])
+    }
+
+    fn plan_exclude(&self, character: &CharacterId) -> Result<Vec<Event>, Rejection> {
+        let name = self.character_name(character)?;
+        if self.data.excluded.contains(character) {
+            return Err(reject(
+                RejectionCode::CharacterExcluded,
+                format!("O personagem «{name}» já está marcado como fora da sessão."),
+            ));
+        }
+        if let Some(owner) = self.data.assignments.get(character) {
+            return Err(reject(
+                RejectionCode::CharacterTaken,
+                format!(
+                    "O personagem «{name}» é de «{}»; libere-o antes de marcá-lo como fora da sessão.",
+                    self.data.participant_name(owner)
+                ),
+            ));
+        }
+        Ok(vec![Event::CharacterExcluded {
+            character: character.clone(),
+        }])
+    }
+
+    fn plan_start_recording(&self) -> Result<Vec<Event>, Rejection> {
+        let missing: Vec<String> = self
+            .data
+            .script
+            .characters
+            .iter()
+            .filter(|c| {
+                !self.data.assignments.contains_key(&c.id) && !self.data.excluded.contains(&c.id)
+            })
+            .map(|c| format!("«{}» ({})", c.name, c.id))
+            .collect();
+        if !missing.is_empty() {
+            return Err(reject(
+                RejectionCode::NotAllAssigned,
+                format!(
+                    "A gravação não pode começar: falta atribuir {} ou marcar como fora da sessão.",
+                    missing.join(", ")
+                ),
+            ));
+        }
+        if self.data.assignments.is_empty() {
+            return Err(reject(
+                RejectionCode::NoCharacterAssigned,
+                "A gravação não pode começar: nenhum personagem foi atribuído.",
+            ));
+        }
+        Ok(vec![self.state_change(SessionState::Recording)])
+    }
+
+    fn plan_take_delivered(
+        &self,
+        line: &LineId,
+        take: &TakeId,
+        participant: &ParticipantId,
+        sha256: &str,
+    ) -> Result<Vec<Event>, Rejection> {
+        let Some(script_line) = self.data.script.line(line) else {
+            return Err(reject(
+                RejectionCode::UnknownLine,
+                format!("A fala «{line}» não existe nesta cena."),
+            ));
+        };
+        if !self.data.is_participant(participant) {
+            return Err(reject(
+                RejectionCode::UnknownParticipant,
+                format!("«{participant}» não é participante desta sessão."),
+            ));
+        }
+        if self.data.assignments.get(&script_line.character) != Some(participant) {
+            return Err(reject(
+                RejectionCode::NotCharacterOwner,
+                format!(
+                    "A fala «{line}» é do personagem «{}», que não é de «{}».",
+                    script_line.character,
+                    self.data.participant_name(participant)
+                ),
+            ));
+        }
+        let Some(sha256) = normalize_sha256(sha256) else {
+            return Err(reject(
+                RejectionCode::InvalidSha256,
+                "O hash do take precisa ser SHA-256 em hexadecimal (64 dígitos).",
+            ));
+        };
+        if self.data.takes.iter().any(|t| &t.take == take) {
+            return Err(reject(
+                RejectionCode::DuplicateTake,
+                format!("O take «{take}» já foi registrado como entregue."),
+            ));
+        }
+        Ok(vec![Event::TakeDelivered {
+            take: DeliveredTake {
+                line: line.clone(),
+                take: take.clone(),
+                participant: participant.clone(),
+                sha256,
+            },
+        }])
+    }
+
+    /// `recording → consolidation`, relatório e `consolidation → review` (RF-SES-09).
+    fn consolidation_events(&self, trigger: ConsolidationTrigger) -> Vec<Event> {
+        let mut report = ConsolidationReport {
+            trigger,
+            filled: Vec::new(),
+            empty: Vec::new(),
+            excluded: Vec::new(),
+        };
+        for line in &self.data.script.lines {
+            // Take ativo da fala: o último entregue. Takes nunca são descartados.
+            if let Some(t) = self.data.takes.iter().rev().find(|t| t.line == line.id) {
+                report.filled.push(FilledLine {
+                    line: line.id.clone(),
+                    character: line.character.clone(),
+                    take: t.take.clone(),
+                    participant: t.participant.clone(),
+                    sha256: t.sha256.clone(),
+                });
+            } else if self.data.excluded.contains(&line.character) {
+                report.excluded.push(line.id.clone());
+            } else {
+                report.empty.push(line.id.clone());
+            }
+        }
+        vec![
+            Event::StateChanged {
+                from: SessionState::Recording,
+                to: SessionState::Consolidation,
+            },
+            Event::SessionConsolidated { report },
+            Event::StateChanged {
+                from: SessionState::Consolidation,
+                to: SessionState::Review,
+            },
+        ]
+    }
+}
