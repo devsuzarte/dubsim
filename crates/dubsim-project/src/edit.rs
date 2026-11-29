@@ -19,7 +19,10 @@ pub enum Edit {
         at_ms: Ms,
     },
     /// Remove o clipe da camada; o arquivo de origem continua no projeto (RF-EDT-13).
-    DeleteClip { layer: LayerId, clip: ClipId },
+    DeleteClip {
+        layer: LayerId,
+        clip: ClipId,
+    },
     /// Move o clipe no tempo e/ou para outra camada (separar vozes, RF-EDT-12).
     /// Limitado a [0, duração da cena]; recusado se sobrepor outro clipe.
     MoveClip {
@@ -42,26 +45,50 @@ pub enum Edit {
         gain_db: f32,
     },
     /// Cria camada vazia; o id é gerado pelo editor e devolvido no projeto.
-    AddLayer { name: String, kind: LayerKind },
+    AddLayer {
+        name: String,
+        kind: LayerKind,
+    },
     /// Exclui a camada e seus clipes (RF-EDT-13). A camada do vídeo não existe aqui.
-    DeleteLayer { layer: LayerId },
-    RenameLayer { layer: LayerId, name: String },
-    SetLayerKind { layer: LayerId, kind: LayerKind },
-    SetLayerVolume { layer: LayerId, volume_db: f32 },
-    SetLayerMute { layer: LayerId, muted: bool },
-    SetLayerSolo { layer: LayerId, solo: bool },
+    DeleteLayer {
+        layer: LayerId,
+    },
+    RenameLayer {
+        layer: LayerId,
+        name: String,
+    },
+    SetLayerKind {
+        layer: LayerId,
+        kind: LayerKind,
+    },
+    SetLayerVolume {
+        layer: LayerId,
+        volume_db: f32,
+    },
+    SetLayerMute {
+        layer: LayerId,
+        muted: bool,
+    },
+    SetLayerSolo {
+        layer: LayerId,
+        solo: bool,
+    },
     SetLayerEffects {
         layer: LayerId,
         effects: CadeiaConfig,
     },
     /// Cria personagem; o id é derivado do nome (sem acentos, minúsculo, único).
-    AddCharacter { name: String },
+    AddCharacter {
+        name: String,
+    },
     RenameCharacter {
         character: CharacterId,
         name: String,
     },
     /// Recusada se o personagem ainda tiver falas.
-    DeleteCharacter { character: CharacterId },
+    DeleteCharacter {
+        character: CharacterId,
+    },
     /// Marca uma fala (RF-EDT-14); o id é gerado.
     AddLine {
         character: CharacterId,
@@ -77,19 +104,30 @@ pub enum Edit {
         text: String,
     },
     /// Recusada se a fala tiver takes.
-    DeleteLine { line: LineId },
+    DeleteLine {
+        line: LineId,
+    },
     /// Move o take (RF-EDT-04), limitado à cena.
-    MoveTake { take: TakeId, start_ms: Ms },
+    MoveTake {
+        take: TakeId,
+        start_ms: Ms,
+    },
     TrimTake {
         take: TakeId,
         trim_in_ms: Ms,
         duration_ms: Ms,
     },
-    SetTakeGain { take: TakeId, gain_db: f32 },
+    SetTakeGain {
+        take: TakeId,
+        gain_db: f32,
+    },
     SetTakeEffects {
         take: TakeId,
         effects: CadeiaConfig,
     },
     /// Escolhe o take ativo da fala (RF-EDT-03).
-    SetActiveTake { line: LineId, take: TakeId },
+    SetActiveTake {
+        line: LineId,
+        take: TakeId,
+    },
 }

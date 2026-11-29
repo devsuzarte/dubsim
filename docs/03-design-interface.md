@@ -1,6 +1,12 @@
 # 03 — Design da interface
 
-> Experiência híbrida aprovada: estúdio de dublagem + editor simplificado + jogo. Implementação em React + TypeScript dentro do Tauri 2 (ADR-0011). Requisitos em `hybrid-experience`, `timeline-editor`, `local-multiplayer` e `lan-multiplayer`. Os layouts abaixo são **[Proposta]** e servem de base para os protótipos das Fases 1 a 6.
+> Experiência híbrida aprovada: estúdio de dublagem + editor simplificado + jogo. Implementação em React + TypeScript dentro do Tauri 2 (ADR-0011). Requisitos em `hybrid-experience`, `timeline-editor`, `local-multiplayer` e `lan-multiplayer`. Os layouts abaixo eram **[Proposta]**. **Telas aprovadas em 29/11/2026** (Início, Editor, Estúdio, Sala, Resultado): <https://claude.ai/artifact/VWU4MwR4hQMuaiiyBM2fm4>. Elas prevalecem sobre os layouts abaixo onde divergirem.
+
+## 0. Identidade e movimento aprovados (29/11/2026)
+
+- Fundo escuro de estúdio (#0B0C10), laranja #FF6A2B para gravar e ações principais, ciano #49D3E6 para ouvir e seleção. Títulos em Space Grotesk, texto em Inter, tempo em JetBrains Mono (fontes empacotadas, sem depender de internet).
+- Animações com GSAP e seus plugins (Flip, SplitText, Draggable, Inertia): transições de tela, contagem regressiva, pulso do botão de gravar, ondas e nota animadas. GSAP é gratuito com todos os plugins, inclusive para uso comercial, sob a licença padrão da Webflow. **[Verificado]** Limites de RNF-EXP-07: até 600 ms por transição, nunca bloquear entrada, movimento reduzido respeitado.
+- Estúdio: vídeo no centro; à esquerda as faixas e a escolha de qual personagem gravar; embaixo a faixa de gravação sobre a guia; à direita os botões de ação.
 
 ## 1. Princípios
 

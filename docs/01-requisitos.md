@@ -9,7 +9,7 @@ O texto normativo de cada requisito, com seus cenários de aceitação, está **
 - **Fase**: fase do roadmap (`04-mvp-e-roadmap.md`). "Contínuo" = vale a partir da Fase 1 e é verificado em todas; o fechamento é na Fase 6.
 - **Status da revisão**: preenchido na tarefa 1.1 (aprovado ou ajuste pedido).
 
-Total: 104 requisitos (90 RF, 14 RNF) em 11 capacidades. Os IDs RF-FX-06, RNF-FX-07 e RF-FX-08 estão reservados para os plugins de terceiros (pós-MVP, `08-backlog-pos-mvp.md`).
+Total: 111 requisitos (96 RF, 15 RNF) em 11 capacidades (104 na base de 28/11/2026 + 7 da change `build-mvp` de 29/11/2026: RF-DUB-11, RF-EDT-10 a 14, RNF-EXP-07). Os IDs RF-FX-06, RNF-FX-07 e RF-FX-08 estão reservados para os plugins de terceiros (pós-MVP, `08-backlog-pos-mvp.md`).
 
 ## hybrid-experience
 
@@ -21,6 +21,7 @@ Total: 104 requisitos (90 RF, 14 RNF) em 11 capacidades. Os IDs RF-FX-06, RNF-FX
 | RF-EXP-04 | Vocabulário de dublagem | Derivado | Contínuo | |
 | RF-EXP-05 | Retorno imediato a cada take | Derivado; prazo de 1 s: Proposta | 4 | |
 | RF-EXP-06 | Eventos destacados, interface persistente discreta | Proposta | 4 | |
+| RNF-EXP-07 | Animações com movimento reduzido | Aprovado (29/11, animações GSAP); limites: Proposta | 1 a 6 | |
 
 ## windows-platform
 
@@ -57,7 +58,7 @@ Total: 104 requisitos (90 RF, 14 RNF) em 11 capacidades. Os IDs RF-FX-06, RNF-FX
 
 | ID | Requisito | Origem | Fase | Status da revisão |
 |---|---|---|---|---|
-| RF-DUB-01 | Pacote de cena dublável | Derivado; composição do pacote: Proposta | 1 | |
+| RF-DUB-01 | Pacote de cena dublável ou projeto de MP4 importado | Derivado; MP4: Aprovado (29/11) | 1 | |
 | RF-DUB-02 | Recusa de pacote inválido | Derivado | 1 | |
 | RF-DUB-03 | Escolha de personagens | Aprovado | 1 | |
 | RF-DUB-04 | Reprodução para gravação | Derivado | 1 | |
@@ -67,12 +68,13 @@ Total: 104 requisitos (90 RF, 14 RNF) em 11 capacidades. Os IDs RF-FX-06, RNF-FX
 | RF-DUB-08 | Persistência imediata do take | Proposta | 1 | |
 | RF-DUB-09 | Navegação entre falas | Derivado | 1 | |
 | RF-DUB-10 | Montagem da dublagem | Derivado | 1 | |
+| RF-DUB-11 | Cena a partir de MP4 importado | Aprovado (29/11) | 1 | |
 
 ## timeline-editor
 
 | ID | Requisito | Origem | Fase | Status da revisão |
 |---|---|---|---|---|
-| RF-EDT-01 | Estrutura da timeline | Derivado | 2 | |
+| RF-EDT-01 | Estrutura da timeline em camadas (vídeo no topo) | Aprovado (29/11) | 2 | |
 | RF-EDT-02 | Pré-visualização sincronizada | Derivado | 2 | |
 | RF-EDT-03 | Troca de take por fala | Derivado | 2 | |
 | RF-EDT-04 | Mover take | Derivado; passo de 10 ms: Proposta | 2 | |
@@ -80,7 +82,12 @@ Total: 104 requisitos (90 RF, 14 RNF) em 11 capacidades. Os IDs RF-FX-06, RNF-FX
 | RF-EDT-06 | Volume, mudo e solo | Derivado | 2 | |
 | RF-EDT-07 | Desfazer e refazer | Derivado; 50 níveis: Proposta | 2 | |
 | RF-EDT-08 | Regravar a partir do editor | Derivado | 2 | |
-| RF-EDT-09 | Conjunto fechado de ferramentas (efeitos de voz só via `voice-effects`) | Aprovado; lista: Proposta | 2 | |
+| RF-EDT-09 | Conjunto fechado de ferramentas (cortar, dividir e excluir áudio permitidos; vídeo sem corte) | Aprovado (29/11) | 2 | |
+| RF-EDT-10 | Importar MP4 | Aprovado (29/11) | 1 | |
+| RF-EDT-11 | Cortar e dividir clipe de áudio | Aprovado (29/11) | 2 | |
+| RF-EDT-12 | Camadas de áudio por personagem | Aprovado (29/11) | 2 | |
+| RF-EDT-13 | Excluir clipe e camada | Aprovado (29/11) | 2 | |
+| RF-EDT-14 | Marcar falas | Derivado (necessário para RF-DUB-11) | 2 | |
 
 ## project-persistence
 

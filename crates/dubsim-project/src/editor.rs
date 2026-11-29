@@ -1,0 +1,656 @@
+//! Editor do projeto (RF-EDT-*): aplica as edições de [`Edit`] com as regras da
+//! timeline e mantém desfazer/refazer de pelo menos [`UNDO_LIMIT`] passos
+//! (RF-EDT-07).
+//!
+//! Desfazer guarda o projeto inteiro antes de cada edição (o projeto é só metadado:
+//! o áudio fica nos arquivos). Simples e exato: desfazer devolve o estado anterior
+//! bit a bit, o que garante RF-EDT-11 (juntar os pedaços reproduz o clipe original).
+//!
+//! Takes e notas ([`Editor::add_take`], [`Editor::set_take_score`]) não entram no
+//! desfazer e nunca se perdem por ele (CLAUDE.md, regra 5): eles são copiados para
+//! os estados guardados no histórico.
+
+use std::collections::VecDeque;
+
+use dubsim_domain::{format_ms, Character, CharacterId, Line, LineId, Ms, TakeId};
+use thiserror::Error;
+
+use crate::edit::Edit;
+use crate::ids;
+use crate::model::{
+    AudioLayer, Clip, ClipId, LayerId, LayerKind, MediaSource, Project, SourceId, StoredScore, Take,
+};
+
+/// Quantos passos de desfazer o editor guarda (RF-EDT-07 pede ao menos 100).
+pub const UNDO_LIMIT: usize = 200;
+
+/// Edição recusada. `Display` é a mensagem em português pronta para a interface.
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum EditError {
+    #[error("A camada «{0}» não existe no projeto.")]
+    LayerNotFound(LayerId),
+    #[error("O clipe «{clip}» não está na camada «{layer}».")]
+    ClipNotFound { layer: LayerId, clip: ClipId },
+    #[error("O personagem «{0}» não existe no projeto.")]
+    CharacterNotFound(CharacterId),
+    #[error("A fala «{0}» não existe no projeto.")]
+    LineNotFound(LineId),
+    #[error("O take «{0}» não existe no projeto.")]
+    TakeNotFound(TakeId),
+    #[error("O arquivo de áudio «{0}» não está no projeto.")]
+    SourceNotFound(SourceId),
+    #[error(
+        "Só é possível dividir dentro do clipe: escolha um ponto depois de {} e antes de {} (ponto pedido: {}).",
+        format_ms(*start_ms), format_ms(*end_ms), format_ms(*at_ms)
+    )]
+    SplitOutsideClip {
+        clip: ClipId,
+        at_ms: Ms,
+        start_ms: Ms,
+        end_ms: Ms,
+    },
+    #[error(
+        "O clipe ficaria por cima do clipe «{other}» na camada «{layer_name}». Escolha um espaço livre."
+    )]
+    ClipOverlap {
+        layer: LayerId,
+        layer_name: String,
+        other: ClipId,
+    },
+    #[error(
+        "O aparo passa do fim do arquivo de áudio: iria até {}, mas o arquivo tem {}.",
+        format_ms(*end_ms), format_ms(*source_duration_ms)
+    )]
+    BeyondSource {
+        file: SourceId,
+        end_ms: Ms,
+        source_duration_ms: Ms,
+    },
+    #[error("O trecho não pode ficar com duração zero.")]
+    ZeroDuration,
+    #[error("O nome não pode ficar vazio.")]
+    EmptyName,
+    #[error("Valor de volume inválido ({0}).")]
+    InvalidGain(f32),
+    #[error(
+        "A fala precisa terminar depois de começar (início {}, fim {}).",
+        format_ms(*start_ms), format_ms(*end_ms)
+    )]
+    LineEndsBeforeStart { start_ms: Ms, end_ms: Ms },
+    #[error(
+        "A fala termina em {}, depois do fim do vídeo. O limite é {}.",
+        format_ms(*end_ms), format_ms(*duration_ms)
+    )]
+    LineBeyondDuration { end_ms: Ms, duration_ms: Ms },
+    #[error(
+        "O personagem «{name}» ainda tem {count} fala(s). Exclua as falas ou passe-as para outro personagem antes."
+    )]
+    CharacterHasLines {
+        character: CharacterId,
+        name: String,
+        count: usize,
+    },
+    #[error(
+        "O personagem «{name}» ainda é dono da camada «{layer_name}». Exclua a camada ou mude o tipo dela antes."
+    )]
+    CharacterHasLayer {
+        character: CharacterId,
+        name: String,
+        layer: LayerId,
+        layer_name: String,
+    },
+    #[error("A fala «{line}» já tem {count} take(s) gravado(s) e não pode ser excluída.")]
+    LineHasTakes { line: LineId, count: usize },
+    #[error("O take «{take}» é da fala «{take_line}», não da fala «{line}».")]
+    TakeFromOtherLine {
+        take: TakeId,
+        line: LineId,
+        take_line: LineId,
+    },
+    #[error("Já existe um take com o identificador «{0}».")]
+    DuplicateTake(TakeId),
+    #[error("O take aponta para o arquivo «{take_file}», mas o arquivo enviado é «{file}».")]
+    SourceMismatch { take_file: SourceId, file: SourceId },
+    #[error("Já existe outro arquivo de áudio com o identificador «{0}».")]
+    SourceConflict(SourceId),
+}
+
+/// Dono do [`Project`] em edição, com pilhas de desfazer e refazer.
+#[derive(Debug, Clone)]
+pub struct Editor {
+    project: Project,
+    undo: VecDeque<Project>,
+    redo: Vec<Project>,
+    saved: Project,
+}
+
+impl Editor {
+    /// Começa a editar o projeto. Ele é considerado salvo (`is_dirty() == false`).
+    pub fn new(project: Project) -> Self {
+        Self {
+            saved: project.clone(),
+            project,
+            undo: VecDeque::new(),
+            redo: Vec::new(),
+        }
+    }
+
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
+    /// Aplica a edição. Recusada, o projeto não muda e nada entra no histórico.
+    /// Edição que não muda nada (por exemplo, mudo que já estava ligado) também não
+    /// entra no histórico.
+    pub fn apply(&mut self, edit: Edit) -> Result<(), EditError> {
+        let mut next = self.project.clone();
+        apply_edit(&mut next, edit)?;
+        if next == self.project {
+            return Ok(());
+        }
+        let previous = std::mem::replace(&mut self.project, next);
+        self.push_undo(previous);
+        self.redo.clear();
+        Ok(())
+    }
+
+    /// Desfaz a última edição. `false` se não havia o que desfazer.
+    pub fn undo(&mut self) -> bool {
+        match self.undo.pop_back() {
+            Some(previous) => {
+                let current = std::mem::replace(&mut self.project, previous);
+                self.redo.push(current);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Refaz a última edição desfeita. `false` se não havia o que refazer.
+    pub fn redo(&mut self) -> bool {
+        match self.redo.pop() {
+            Some(next) => {
+                let current = std::mem::replace(&mut self.project, next);
+                self.push_undo(current);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// O projeto difere do último estado salvo (ou do estado inicial).
+    pub fn is_dirty(&self) -> bool {
+        self.project != self.saved
+    }
+
+    /// Marca o estado atual como salvo (chamar depois de `persist::save`).
+    pub fn mark_saved(&mut self) {
+        self.saved = self.project.clone();
+    }
+
+    /// Acrescenta um take gravado e o torna o ativo da fala (RF-DUB-07). Não entra no
+    /// desfazer: o take e o arquivo são copiados para os estados do histórico, de modo
+    /// que desfazer nunca o remove. Estados antigos em que a fala ainda não existia
+    /// deixam de poder ser desfeitos (senão o take ficaria sem fala); a pilha de
+    /// refazer é descartada se algum estado dela não tiver a fala.
+    pub fn add_take(&mut self, take: Take, source: MediaSource) -> Result<(), EditError> {
+        let p = &self.project;
+        if !p.lines.iter().any(|l| l.id == take.line) {
+            return Err(EditError::LineNotFound(take.line.clone()));
+        }
+        if p.takes.iter().any(|t| t.id == take.id) {
+            return Err(EditError::DuplicateTake(take.id.clone()));
+        }
+        if take.source != source.id {
+            return Err(EditError::SourceMismatch {
+                take_file: take.source.clone(),
+                file: source.id.clone(),
+            });
+        }
+        if let Some(existing) = p.sources.iter().find(|s| s.id == source.id) {
+            if existing != &source {
+                return Err(EditError::SourceConflict(source.id.clone()));
+            }
+        }
+        check_gain(take.gain_db)?;
+        check_source_range(&source, take.trim_in_ms, take.duration_ms)?;
+
+        insert_take(&mut self.project, &take, &source);
+
+        let mut cut = 0;
+        for i in (0..self.undo.len()).rev() {
+            let snap = &mut self.undo[i];
+            if snap.lines.iter().any(|l| l.id == take.line) {
+                insert_take(snap, &take, &source);
+            } else {
+                cut = i + 1;
+                break;
+            }
+        }
+        self.undo.drain(..cut);
+
+        if self
+            .redo
+            .iter()
+            .all(|s| s.lines.iter().any(|l| l.id == take.line))
+        {
+            for snap in &mut self.redo {
+                insert_take(snap, &take, &source);
+            }
+        } else {
+            self.redo.clear();
+        }
+        Ok(())
+    }
+
+    /// Guarda a nota do take (RF-SCO-04). Não entra no desfazer e vale também para
+    /// os estados do histórico.
+    pub fn set_take_score(&mut self, take: &TakeId, score: StoredScore) -> Result<(), EditError> {
+        let t = self
+            .project
+            .takes
+            .iter_mut()
+            .find(|t| &t.id == take)
+            .ok_or_else(|| EditError::TakeNotFound(take.clone()))?;
+        t.score = Some(score.clone());
+        for snap in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            if let Some(t) = snap.takes.iter_mut().find(|t| &t.id == take) {
+                t.score = Some(score.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn push_undo(&mut self, state: Project) {
+        self.undo.push_back(state);
+        while self.undo.len() > UNDO_LIMIT {
+            self.undo.pop_front();
+        }
+    }
+}
+
+fn insert_take(p: &mut Project, take: &Take, source: &MediaSource) {
+    if !p.sources.iter().any(|s| s.id == source.id) {
+        p.sources.push(source.clone());
+    }
+    if !p.takes.iter().any(|t| t.id == take.id) {
+        p.takes.push(take.clone());
+    }
+    p.active_takes.insert(take.line.clone(), take.id.clone());
+}
+
+fn check_gain(gain_db: f32) -> Result<(), EditError> {
+    if gain_db.is_finite() {
+        Ok(())
+    } else {
+        Err(EditError::InvalidGain(gain_db))
+    }
+}
+
+fn check_name(name: &str) -> Result<String, EditError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        Err(EditError::EmptyName)
+    } else {
+        Ok(trimmed.to_string())
+    }
+}
+
+fn check_source_range(source: &MediaSource, from_ms: Ms, duration_ms: Ms) -> Result<(), EditError> {
+    if duration_ms == 0 {
+        return Err(EditError::ZeroDuration);
+    }
+    let end_ms = from_ms.saturating_add(duration_ms);
+    if end_ms > source.duration_ms {
+        return Err(EditError::BeyondSource {
+            file: source.id.clone(),
+            end_ms,
+            source_duration_ms: source.duration_ms,
+        });
+    }
+    Ok(())
+}
+
+fn source_of<'a>(p: &'a Project, id: &SourceId) -> Result<&'a MediaSource, EditError> {
+    p.sources
+        .iter()
+        .find(|s| &s.id == id)
+        .ok_or_else(|| EditError::SourceNotFound(id.clone()))
+}
+
+fn layer_index(p: &Project, id: &LayerId) -> Result<usize, EditError> {
+    p.layers
+        .iter()
+        .position(|l| &l.id == id)
+        .ok_or_else(|| EditError::LayerNotFound(id.clone()))
+}
+
+fn clip_index(layer: &AudioLayer, id: &ClipId) -> Result<usize, EditError> {
+    layer
+        .clips
+        .iter()
+        .position(|c| &c.id == id)
+        .ok_or_else(|| EditError::ClipNotFound {
+            layer: layer.id.clone(),
+            clip: id.clone(),
+        })
+}
+
+fn take_index(p: &Project, id: &TakeId) -> Result<usize, EditError> {
+    p.takes
+        .iter()
+        .position(|t| &t.id == id)
+        .ok_or_else(|| EditError::TakeNotFound(id.clone()))
+}
+
+fn line_index(p: &Project, id: &LineId) -> Result<usize, EditError> {
+    p.lines
+        .iter()
+        .position(|l| &l.id == id)
+        .ok_or_else(|| EditError::LineNotFound(id.clone()))
+}
+
+fn character_index(p: &Project, id: &CharacterId) -> Result<usize, EditError> {
+    p.characters
+        .iter()
+        .position(|c| &c.id == id)
+        .ok_or_else(|| EditError::CharacterNotFound(id.clone()))
+}
+
+fn check_kind(p: &Project, kind: &LayerKind) -> Result<(), EditError> {
+    if let LayerKind::Character { character } = kind {
+        character_index(p, character)?;
+    }
+    Ok(())
+}
+
+/// Coloca o clipe na camada, recusando sobreposição e mantendo a ordem por início.
+/// O clipe não pode estar na camada (remova antes).
+fn place_clip(layer: &mut AudioLayer, clip: Clip) -> Result<(), EditError> {
+    let start = clip.start_ms;
+    let end = start.saturating_add(clip.duration_ms);
+    if let Some(other) = layer
+        .clips
+        .iter()
+        .find(|c| start < c.start_ms.saturating_add(c.duration_ms) && c.start_ms < end)
+    {
+        return Err(EditError::ClipOverlap {
+            layer: layer.id.clone(),
+            layer_name: layer.name.clone(),
+            other: other.id.clone(),
+        });
+    }
+    let at = layer.clips.partition_point(|c| c.start_ms <= start);
+    layer.clips.insert(at, clip);
+    Ok(())
+}
+
+fn check_line_times(p: &Project, start_ms: Ms, end_ms: Ms) -> Result<(), EditError> {
+    if end_ms <= start_ms {
+        return Err(EditError::LineEndsBeforeStart { start_ms, end_ms });
+    }
+    if end_ms > p.duration_ms {
+        return Err(EditError::LineBeyondDuration {
+            end_ms,
+            duration_ms: p.duration_ms,
+        });
+    }
+    Ok(())
+}
+
+fn sort_lines(p: &mut Project) {
+    // Ordenação estável: falas com o mesmo início mantêm a ordem de criação.
+    p.lines.sort_by_key(|l| l.start_ms);
+}
+
+/// Aplica uma edição sobre o projeto. Em caso de erro o projeto pode ter ficado
+/// parcialmente alterado: o [`Editor`] sempre trabalha sobre uma cópia.
+fn apply_edit(p: &mut Project, edit: Edit) -> Result<(), EditError> {
+    match edit {
+        Edit::SplitClip { layer, clip, at_ms } => {
+            let new_id = ClipId::new(ids::next_clip_id(p));
+            let li = layer_index(p, &layer)?;
+            let l = &mut p.layers[li];
+            let ci = clip_index(l, &clip)?;
+            let c = &l.clips[ci];
+            let end_ms = c.start_ms.saturating_add(c.duration_ms);
+            if !(c.start_ms < at_ms && at_ms < end_ms) {
+                return Err(EditError::SplitOutsideClip {
+                    clip,
+                    at_ms,
+                    start_ms: c.start_ms,
+                    end_ms,
+                });
+            }
+            let left_len = at_ms - c.start_ms;
+            let right = Clip {
+                id: new_id,
+                source: c.source.clone(),
+                source_in_ms: c.source_in_ms + left_len,
+                start_ms: at_ms,
+                duration_ms: c.duration_ms - left_len,
+                gain_db: c.gain_db,
+            };
+            l.clips[ci].duration_ms = left_len;
+            l.clips.insert(ci + 1, right);
+        }
+        Edit::DeleteClip { layer, clip } => {
+            let li = layer_index(p, &layer)?;
+            let ci = clip_index(&p.layers[li], &clip)?;
+            p.layers[li].clips.remove(ci);
+        }
+        Edit::MoveClip {
+            layer,
+            clip,
+            to_layer,
+            start_ms,
+        } => {
+            let from = layer_index(p, &layer)?;
+            let ci = clip_index(&p.layers[from], &clip)?;
+            let to = layer_index(p, &to_layer)?;
+            let mut c = p.layers[from].clips.remove(ci);
+            // RF-EDT-04: o início fica dentro de [0, duração da cena].
+            c.start_ms = start_ms.min(p.duration_ms);
+            place_clip(&mut p.layers[to], c)?;
+        }
+        Edit::TrimClip {
+            layer,
+            clip,
+            source_in_ms,
+            start_ms,
+            duration_ms,
+        } => {
+            let li = layer_index(p, &layer)?;
+            let ci = clip_index(&p.layers[li], &clip)?;
+            let source = source_of(p, &p.layers[li].clips[ci].source)?.clone();
+            check_source_range(&source, source_in_ms, duration_ms)?;
+            let mut c = p.layers[li].clips.remove(ci);
+            c.source_in_ms = source_in_ms;
+            c.start_ms = start_ms;
+            c.duration_ms = duration_ms;
+            place_clip(&mut p.layers[li], c)?;
+        }
+        Edit::SetClipGain {
+            layer,
+            clip,
+            gain_db,
+        } => {
+            check_gain(gain_db)?;
+            let li = layer_index(p, &layer)?;
+            let ci = clip_index(&p.layers[li], &clip)?;
+            p.layers[li].clips[ci].gain_db = gain_db;
+        }
+        Edit::AddLayer { name, kind } => {
+            let name = check_name(&name)?;
+            check_kind(p, &kind)?;
+            let id = LayerId::new(ids::next_layer_id(p));
+            p.layers.push(AudioLayer {
+                id,
+                name,
+                kind,
+                volume_db: 0.0,
+                muted: false,
+                solo: false,
+                effects: Default::default(),
+                clips: Vec::new(),
+            });
+        }
+        Edit::DeleteLayer { layer } => {
+            let li = layer_index(p, &layer)?;
+            p.layers.remove(li);
+        }
+        Edit::RenameLayer { layer, name } => {
+            let name = check_name(&name)?;
+            let li = layer_index(p, &layer)?;
+            p.layers[li].name = name;
+        }
+        Edit::SetLayerKind { layer, kind } => {
+            check_kind(p, &kind)?;
+            let li = layer_index(p, &layer)?;
+            p.layers[li].kind = kind;
+        }
+        Edit::SetLayerVolume { layer, volume_db } => {
+            check_gain(volume_db)?;
+            let li = layer_index(p, &layer)?;
+            p.layers[li].volume_db = volume_db;
+        }
+        Edit::SetLayerMute { layer, muted } => {
+            let li = layer_index(p, &layer)?;
+            p.layers[li].muted = muted;
+        }
+        Edit::SetLayerSolo { layer, solo } => {
+            let li = layer_index(p, &layer)?;
+            p.layers[li].solo = solo;
+        }
+        Edit::SetLayerEffects { layer, effects } => {
+            let li = layer_index(p, &layer)?;
+            p.layers[li].effects = effects;
+        }
+        Edit::AddCharacter { name } => {
+            let name = check_name(&name)?;
+            let id = CharacterId::new(ids::character_id_for(p, &name));
+            p.characters.push(Character { id, name });
+        }
+        Edit::RenameCharacter { character, name } => {
+            let name = check_name(&name)?;
+            let ci = character_index(p, &character)?;
+            p.characters[ci].name = name;
+        }
+        Edit::DeleteCharacter { character } => {
+            let ci = character_index(p, &character)?;
+            let name = p.characters[ci].name.clone();
+            let count = p.lines.iter().filter(|l| l.character == character).count();
+            if count > 0 {
+                return Err(EditError::CharacterHasLines {
+                    character,
+                    name,
+                    count,
+                });
+            }
+            if let Some(layer) = p.layers.iter().find(
+                |l| matches!(&l.kind, LayerKind::Character { character: c } if c == &character),
+            ) {
+                return Err(EditError::CharacterHasLayer {
+                    character,
+                    name,
+                    layer: layer.id.clone(),
+                    layer_name: layer.name.clone(),
+                });
+            }
+            p.characters.remove(ci);
+        }
+        Edit::AddLine {
+            character,
+            start_ms,
+            end_ms,
+            text,
+        } => {
+            character_index(p, &character)?;
+            check_line_times(p, start_ms, end_ms)?;
+            let id = LineId::new(ids::next_line_id(p));
+            p.lines.push(Line {
+                id,
+                character,
+                start_ms,
+                end_ms,
+                text,
+            });
+            sort_lines(p);
+        }
+        Edit::UpdateLine {
+            line,
+            character,
+            start_ms,
+            end_ms,
+            text,
+        } => {
+            let li = line_index(p, &line)?;
+            character_index(p, &character)?;
+            check_line_times(p, start_ms, end_ms)?;
+            let l = &mut p.lines[li];
+            l.character = character;
+            l.start_ms = start_ms;
+            l.end_ms = end_ms;
+            l.text = text;
+            sort_lines(p);
+        }
+        Edit::DeleteLine { line } => {
+            let li = line_index(p, &line)?;
+            let count = p.takes.iter().filter(|t| t.line == line).count();
+            if count > 0 {
+                return Err(EditError::LineHasTakes { line, count });
+            }
+            p.lines.remove(li);
+            p.active_takes.remove(&line);
+        }
+        Edit::MoveTake { take, start_ms } => {
+            let ti = take_index(p, &take)?;
+            let t = &mut p.takes[ti];
+            // RF-EDT-04: o início audível (posição + aparo) fica em [0, duração da cena].
+            t.start_ms = start_ms.min(p.duration_ms.saturating_sub(t.trim_in_ms));
+        }
+        Edit::TrimTake {
+            take,
+            trim_in_ms,
+            duration_ms,
+        } => {
+            let ti = take_index(p, &take)?;
+            let source = source_of(p, &p.takes[ti].source)?;
+            check_source_range(source, trim_in_ms, duration_ms)?;
+            let t = &mut p.takes[ti];
+            t.trim_in_ms = trim_in_ms;
+            t.duration_ms = duration_ms;
+        }
+        Edit::SetTakeGain { take, gain_db } => {
+            check_gain(gain_db)?;
+            let ti = take_index(p, &take)?;
+            p.takes[ti].gain_db = gain_db;
+        }
+        Edit::SetTakeEffects { take, effects } => {
+            let ti = take_index(p, &take)?;
+            p.takes[ti].effects = effects;
+        }
+        Edit::SetActiveTake { line, take } => {
+            line_index(p, &line)?;
+            let ti = take_index(p, &take)?;
+            let take_line = &p.takes[ti].line;
+            if take_line != &line {
+                return Err(EditError::TakeFromOtherLine {
+                    take,
+                    line,
+                    take_line: take_line.clone(),
+                });
+            }
+            p.active_takes.insert(line, take);
+        }
+    }
+    Ok(())
+}

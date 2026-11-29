@@ -53,6 +53,10 @@ Ordem, a partir do "pode começar":
 2. Aplicar `setup-project-foundation` grupo por grupo: repositório e ambiente; workspace Rust e núcleo de sessão; app Tauri mínimo; validações técnicas V1 a V8; CI e instalador.
 3. Com M0 atingido, propor a change da Fase 1 (`add-audio-device-setup`).
 
+## 7. Implementação do MVP (29/11/2026)
+
+O responsável do produto aprovou as telas e pediu o início da implementação do MVP. As Fases 1 a 6 são implementadas na change única `build-mvp`, em frentes paralelas (projeto, áudio e mídia, pontuação e rede, interface, integração); as fases continuam como marcos M1 a M4 para aceite. Isso substitui, só para esta implementação, a regra 1 da seção 4 (uma change por fase). **[Proposta]**
+
 ## 5. Alterações em relação ao planejamento anterior
 
 Não existia planejamento anterior nesta pasta: a pasta `dubsim` estava vazia em 28/11/2026. Em relação às decisões enviadas:

@@ -76,13 +76,14 @@ pub fn save_autosave(dir: &Path, p: &Project) -> Result<(), PersistError>;
 pub fn recover(dir: &Path) -> Result<Option<Project>, PersistError>;    // autosave mais novo
 ```
 
-Regras do `mix_plan` (mudo de voz original):
-- `Recording { line }` e `Export`: camadas `Character { c }` ficam mudas na janela de cada fala
-  de `c` que tem take ativo (Export) ou na fala gravada (Recording); a camada `Original` fica
-  muda na janela da fala gravada (Recording) e nas janelas das falas com take ativo (Export),
-  com margem de 150 ms antes e depois. Personagem sem take mantém a voz original.
-- `Recording`: takes ativos de outras falas tocam; o take da própria fala não.
-- Mudo/solo das camadas valem em `Editor`; em `Export` valem mudo e volume, solo não.
+Regras do `mix_plan` (mudo de voz original), revistas em 29/11/2026:
+- Em `Editor`, `Recording` e `Export`, toda fala com take ativo tem a voz original (camada
+  `Character { c }` do personagem e camada `Original`) muda na janela da fala, com margem de
+  150 ms: o take substitui a voz. Personagem sem take mantém a voz original.
+- `Recording { line }`: além disso, a fala gravada fica sem voz original e sem o próprio take.
+- `Rehearsal { line }`: tudo com a voz original e sem takes (ensaio, RF-DUB-04).
+- Mudo/solo valem em `Editor`; em `Export` valem mudo e volume, solo não; `Rehearsal` e
+  `Recording` ignoram mudo e solo.
 
 ### 3.2 `dubsim-effects` (Frente A)
 
