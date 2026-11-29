@@ -1,4 +1,4 @@
-<#
+﻿<#
   Instala os pré-requisitos para compilar e rodar o Simulador de Dublagem no Windows 10/11
   (ADR-0011 §12): Microsoft C++ Build Tools (carga "Desktop development with C++"), Rust (rustup)
   e Node.js LTS. O WebView2 já vem no Windows 11 e no Windows 10 atualizado.
@@ -43,6 +43,15 @@ if ($temVC) {
     winget install --id Microsoft.VisualStudio.2022.BuildTools -e --source winget `
         --accept-package-agreements --accept-source-agreements `
         --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+    if ($LASTEXITCODE -ne 0) {
+        $hex = '0x{0:X8}' -f ([int64]$LASTEXITCODE -band 0xFFFFFFFF)
+        Write-Host "A instalação do Build Tools falhou (código $hex)." -ForegroundColor Red
+        if ($hex -eq '0x80070070') {
+            Write-Host 'Esse código é ERROR_DISK_FULL: falta espaço em disco. Libere espaço no C: e rode o script de novo.' -ForegroundColor Red
+        }
+        $livre = [math]::Round((Get-PSDrive C).Free / 1GB, 1)
+        Write-Host "Espaço livre no C: $livre GB" -ForegroundColor Yellow
+    }
 }
 
 # 2. Rust (rustup)
@@ -66,6 +75,12 @@ if (Tem 'node') {
 $env:Path = [System.Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [System.Environment]::GetEnvironmentVariable('Path', 'User')
 
 Passo 'Conferência (cole este resultado na conversa)'
+$linker = $null
+if (Test-Path $vswhere) {
+    $linker = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\link.exe' | Select-Object -First 1
+}
+if ($linker) { Write-Host ("{0,-18} {1}" -f 'link.exe (MSVC)', $linker) }
+else { Write-Host ("{0,-18} NÃO ENCONTRADO (o Rust não compila sem ele; veja o erro do passo 1)" -f 'link.exe (MSVC)') -ForegroundColor Yellow }
 foreach ($c in @('rustc --version', 'cargo --version', 'node --version', 'npm --version')) {
     try { Write-Host ("{0,-18} {1}" -f $c, (Invoke-Expression $c)) }
     catch { Write-Host ("{0,-18} NÃO ENCONTRADO (feche e reabra o terminal e tente de novo)" -f $c) -ForegroundColor Yellow }

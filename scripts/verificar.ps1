@@ -1,4 +1,4 @@
-<#
+﻿<#
   Verificação local equivalente ao CI (.github/workflows/ci.yml), para usar enquanto o projeto
   não tem repositório remoto. Para no primeiro erro.
 
