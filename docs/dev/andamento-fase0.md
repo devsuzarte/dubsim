@@ -9,7 +9,7 @@ parte que só pode ser feita no seu PC Windows; **Aberto** = depende de decisão
 
 | Grupo | Situação |
 |---|---|
-| 1. Repositório e ambiente | 1.1 Aberto (pasta fora do OneDrive), 1.2 Git local sem remoto, 1.3 Windows |
+| 1. Repositório e ambiente | 1.1 Aberto (pasta fora do OneDrive), 1.2 Feito (Git local, branch main, sem remoto), 1.3 Windows |
 | 2. Núcleo de sessão (`dubsim-session`) | Feito |
 | 3. Transporte (`dubsim-transport`) | Feito |
 | 4. Suíte de contrato (`dubsim-contract-tests`) | Feito (12 testes) |

@@ -5,7 +5,7 @@ Marcação: **(Windows)** = tarefa executada pelo responsável do produto no PC 
 ## 1. Repositório e ambiente
 
 - [ ] 1.1 Confirmar a pasta definitiva do repositório (recomendado `C:\dev\dubsim`, fora do OneDrive) e mover o conteúdo atual se aprovado; verificar com `openspec validate --all --strict` na pasta nova
-- [ ] 1.2 Inicializar o Git com `.gitignore` (`target/`, `node_modules/`, `dist/`, `spikes/**/target/`, binários do FFmpeg) e fazer o primeiro commit; verificar com `git status` limpo
+- [x] 1.2 Inicializar o Git com `.gitignore` (`target/`, `node_modules/`, `dist/`, `spikes/**/target/`, binários do FFmpeg) e fazer o primeiro commit; verificar com `git status` limpo
 - [ ] 1.3 (Windows) Instalar os pré-requisitos do README (C++ Build Tools, Rust, Node.js LTS) e colar a saída de `rustc --version`, `cargo --version` e `node --version`; verificar que os três respondem
 
 ## 2. Workspace Rust e domínio
