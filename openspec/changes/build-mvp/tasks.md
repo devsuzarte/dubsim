@@ -1,0 +1,35 @@
+## 1. Contratos e documentação (Integração)
+
+- [x] 1.1 Escrever `docs/dev/contratos-mvp.md`, os tipos `model.rs` e `edit.rs` de `dubsim-project`, os espelhos `tipos/projeto.ts` e `tipos/estudio.ts` e a interface `Nucleo`; verificar com `cargo build` e `openspec validate --all --strict`
+- [x] 1.2 Promover a V5 a `crates/dubsim-effects`; verificar com os 15 testes passando no workspace
+- [ ] 1.3 Atualizar `docs/01-requisitos.md` (RF-DUB-11, RF-EDT-10 a 14, RNF-EXP-07), `docs/03-design-interface.md` (telas aprovadas e animações) e `docs/04-mvp-e-roadmap.md` (change única); verificar com a matriz sem IDs faltando
+
+## 2. Projeto e editor (Frente P)
+
+- [ ] 2.1 `Editor` com todas as edições de `Edit`, desfazer e refazer de pelo menos 100 passos; verificar com testes por requisito (RF-EDT-04, 05, 07, 11, 12, 13, 14)
+- [ ] 2.2 `Project::from_import`, `to_script`, `validate` (RF-DUB-02, RF-DUB-11) e `mix_plan` com as regras de contratos-mvp §3.1; verificar com testes de cada `MixPurpose`
+- [ ] 2.3 `save`, `load`, `save_autosave`, `recover` com troca atômica e recusa de versão futura (RF-PRJ-01 a 05); verificar com testes em pasta temporária
+
+## 3. Áudio e mídia (Frente A)
+
+- [ ] 3.1 `wav`, `render`, `peaks` e `FolderLoader` com transição de 5 ms nas bordas e efeitos por canal; verificar que a renderização em partes é igual à inteira e que camada muda não soa
+- [ ] 3.2 `AudioEngine` com cpal: relógio pelas amostras tocadas, reprodução, gravação durável por participante, medidor, latência e lista de dispositivos a cada 1 s; verificar compilação Linux, testes da parte sem hardware e (Windows) roteiro manual
+- [ ] 3.3 `dubsim-media`: localizar FFmpeg, `probe`, `extract_audio`, `export_mp4` com cancelamento; verificar com testes de ponta a ponta usando o FFmpeg do sistema
+
+## 4. Pontuação, perfis e rede (Frente S)
+
+- [ ] 4.1 `score_take` determinística (sincronia, cobertura, técnica, dica), `scene_score` e `Rules::v1`; verificar com sinais sintéticos (RF-SCO-01 a 04)
+- [ ] 4.2 `ProfileStore`, XP, níveis, medalhas, histórico e desafios (RF-SCO-05 a 09); verificar com testes
+- [ ] 4.3 `LanTransport` TCP e descoberta UDP; verificar com `run_all` e com a suíte `dubsim-contract-tests` usando o transporte LAN em loopback (RF-LAN-*)
+
+## 5. Interface (Frente U)
+
+- [ ] 5.1 GSAP, diálogos do Tauri, `nucleoSimulado` e navegação entre as 5 telas; verificar com Vitest
+- [ ] 5.2 Telas Início, Editor, Estúdio, Sala e Resultado conforme o design aprovado, com movimento reduzido (RNF-EXP-07); verificar com Vitest, `tsc` e `vite build`
+
+## 6. Integração e entrega
+
+- [ ] 6.1 Comandos e eventos de contratos-mvp §4 em `src-tauri`, com protocolo de assets para o vídeo; verificar com testes do estado do app e `cargo clippy`
+- [ ] 6.2 Workspace inteiro com fmt, clippy e testes limpos no Linux; verificar com os comandos do CLAUDE.md
+- [ ] 6.3 (Windows) `scripts\verificar.ps1` e roteiro de aceitação: importar MP4, separar camadas, marcar falas, gravar sozinho e em dupla, ver nota, exportar MP4; verificar com o MP4 tocando no app de mídia do Windows
+- [ ] 6.4 (Windows, 2 PCs) sessão LAN com envio de takes ao host; verificar com os takes íntegros e o resultado nos dois PCs

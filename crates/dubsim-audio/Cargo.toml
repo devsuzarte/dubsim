@@ -1,0 +1,10 @@
+[package]
+name = "dubsim-audio"
+description = "Áudio: mixagem da timeline, WAV, motor de reprodução e gravação com relógio mestre (RF-DUB-04 a 08, RF-AUD-*)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]

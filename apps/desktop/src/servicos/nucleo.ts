@@ -1,22 +1,188 @@
 // Ponte fina entre a interface e o núcleo Rust: só envia comandos e assina eventos.
-// Nenhuma regra de sessão fica aqui (ADR-0011 §1).
+// Nenhuma regra de negócio fica aqui (ADR-0011 §1, CLAUDE.md regra 2).
+// CONTRATO: nomes de comandos e eventos em docs/dev/contratos-mvp.md; devem bater com
+// `#[tauri::command]` e com as constantes de evento em src-tauri/src.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { SessionView } from "../tipos/sessao";
+import type { Edicao, ProjetoAberto, ProjetoResumo } from "../tipos/projeto";
+import type {
+  Dispositivos,
+  EstadoGravacao,
+  InfoSalaLan,
+  JogadorLocal,
+  ModoSessao,
+  NivelEntrada,
+  Perfil,
+  ProgressoExportacao,
+  Relogio,
+  ResultadoCena,
+  TakeGravado,
+} from "../tipos/estudio";
 
-/** Nome do comando Tauri (deve bater com `#[tauri::command]` em src-tauri/src/lib.rs). */
-export const COMANDO_CRIAR_SESSAO_SINGLE = "criar_sessao_single";
-/** Nome do evento Tauri emitido pelo Rust a cada mudança da sessão. */
-export const EVENTO_SESSAO_ATUALIZADA = "sessao_atualizada";
+/** Comando de sessão do núcleo (`dubsim_session::Command`), JSON com `type` em snake_case. */
+export type ComandoSessao = { type: string } & Record<string, unknown>;
 
-/** Pede ao núcleo uma sessão single player (RF-SES-02) e devolve a fotografia inicial. */
-export function criarSessaoSingle(): Promise<SessionView> {
-  return invoke<SessionView>(COMANDO_CRIAR_SESSAO_SINGLE);
+export type Cancelar = () => void;
+
+/** Tudo o que a interface pode pedir ao núcleo. */
+export interface Nucleo {
+  // Projeto e editor
+  importarMp4(caminhoMp4: string): Promise<ProjetoAberto>;
+  abrirProjeto(pasta: string): Promise<ProjetoAberto>;
+  salvarProjeto(): Promise<ProjetoAberto>;
+  projetosRecentes(): Promise<ProjetoResumo[]>;
+  aplicarEdicao(edicao: Edicao): Promise<ProjetoAberto>;
+  desfazer(): Promise<ProjetoAberto>;
+  refazer(): Promise<ProjetoAberto>;
+  /** picos normalizados (0 a 1) de uma fonte de áudio, para desenhar a onda */
+  formaDeOnda(fonte: string, pontos: number): Promise<number[]>;
+  /** URL que o <video> pode carregar para um caminho relativo à pasta do projeto */
+  urlDeMidia(pasta: string, arquivoRelativo: string): string;
+
+  // Reprodução (relógio mestre no Rust)
+  tocar(deMs: number, ateMs?: number | null): Promise<void>;
+  pausar(): Promise<void>;
+  posicionar(ms: number): Promise<void>;
+  ouvirOriginal(fala: string): Promise<void>;
+  ouvirTake(take: string): Promise<void>;
+
+  // Dispositivos
+  listarDispositivos(): Promise<Dispositivos>;
+  escolherEntrada(participante: string, entradaId: string): Promise<void>;
+  escolherSaida(saidaId: string): Promise<void>;
+
+  // Sessão (single player, mesmo PC e LAN passam pelo núcleo de sessão)
+  iniciarSessao(modo: ModoSessao, jogadores: JogadorLocal[]): Promise<SessionView>;
+  entrarSalaLan(codigoOuEndereco: string, nome: string): Promise<SessionView>;
+  infoSalaLan(): Promise<InfoSalaLan | null>;
+  comandoSessao(participante: string, comando: ComandoSessao): Promise<SessionView>;
+
+  // Gravação
+  iniciarGravacao(participante: string, fala: string): Promise<void>;
+  pararGravacao(participante: string): Promise<TakeGravado>;
+  resultadoCena(): Promise<ResultadoCena>;
+
+  // Exportação
+  exportarMp4(destino: string): Promise<void>;
+  exportarWav(destino: string): Promise<void>;
+  cancelarExportacao(): Promise<void>;
+
+  // Perfis
+  perfilAtual(): Promise<Perfil>;
+  listarPerfis(): Promise<Perfil[]>;
+  criarPerfil(nome: string): Promise<Perfil>;
+  escolherPerfil(id: string): Promise<Perfil>;
+
+  // Diálogos do sistema
+  escolherArquivoMp4(): Promise<string | null>;
+  escolherPastaProjeto(): Promise<string | null>;
+  escolherDestino(nomeSugerido: string, extensao: "mp4" | "wav"): Promise<string | null>;
+
+  // Eventos
+  aoRelogio(f: (r: Relogio) => void): Promise<Cancelar>;
+  aoNivelEntrada(f: (n: NivelEntrada) => void): Promise<Cancelar>;
+  aoEstadoGravacao(f: (e: EstadoGravacao) => void): Promise<Cancelar>;
+  aoSessao(f: (s: SessionView) => void): Promise<Cancelar>;
+  aoProjeto(f: (p: ProjetoAberto) => void): Promise<Cancelar>;
+  aoExportacao(f: (p: ProgressoExportacao) => void): Promise<Cancelar>;
+  aoDispositivos(f: (d: Dispositivos) => void): Promise<Cancelar>;
 }
 
-/** Assina o evento `sessao_atualizada`; devolve a função que cancela a assinatura. */
-export function ouvirSessaoAtualizada(
-  aoAtualizar: (sessao: SessionView) => void,
-): Promise<UnlistenFn> {
-  return listen<SessionView>(EVENTO_SESSAO_ATUALIZADA, (evento) => aoAtualizar(evento.payload));
+/** Nomes dos comandos Tauri. */
+export const COMANDOS = {
+  importarMp4: "projeto_importar_mp4",
+  abrirProjeto: "projeto_abrir",
+  salvarProjeto: "projeto_salvar",
+  projetosRecentes: "projeto_recentes",
+  aplicarEdicao: "editor_aplicar",
+  desfazer: "editor_desfazer",
+  refazer: "editor_refazer",
+  formaDeOnda: "midia_forma_de_onda",
+  tocar: "reproducao_tocar",
+  pausar: "reproducao_pausar",
+  posicionar: "reproducao_posicionar",
+  ouvirOriginal: "estudio_ouvir_original",
+  ouvirTake: "estudio_ouvir_take",
+  listarDispositivos: "dispositivos_listar",
+  escolherEntrada: "dispositivo_escolher_entrada",
+  escolherSaida: "dispositivo_escolher_saida",
+  iniciarSessao: "sessao_iniciar",
+  entrarSalaLan: "sessao_lan_entrar",
+  infoSalaLan: "sessao_lan_info",
+  comandoSessao: "sessao_comando",
+  iniciarGravacao: "gravacao_iniciar",
+  pararGravacao: "gravacao_parar",
+  resultadoCena: "cena_resultado",
+  exportarMp4: "exportar_mp4",
+  exportarWav: "exportar_wav",
+  cancelarExportacao: "exportar_cancelar",
+  perfilAtual: "perfil_atual",
+  listarPerfis: "perfis_listar",
+  criarPerfil: "perfil_criar",
+  escolherPerfil: "perfil_escolher",
+} as const;
+
+/** Nomes dos eventos Tauri emitidos pelo Rust. */
+export const EVENTOS = {
+  relogio: "relogio",
+  nivelEntrada: "nivel_entrada",
+  estadoGravacao: "gravacao_estado",
+  sessao: "sessao_atualizada",
+  projeto: "projeto_atualizado",
+  exportacao: "exportacao_progresso",
+  dispositivos: "dispositivos_mudaram",
+} as const;
+
+function ouvir<T>(evento: string, f: (v: T) => void): Promise<Cancelar> {
+  return listen<T>(evento, (e) => f(e.payload)).then((u: UnlistenFn) => u);
+}
+
+/** Implementação real, via Tauri. Os argumentos vão em camelCase (o Tauri converte para snake_case). */
+export function criarNucleoTauri(
+  dialogos: Pick<Nucleo, "escolherArquivoMp4" | "escolherPastaProjeto" | "escolherDestino">,
+  converterCaminho: (caminhoAbsoluto: string) => string,
+): Nucleo {
+  const c = COMANDOS;
+  return {
+    importarMp4: (caminhoMp4) => invoke(c.importarMp4, { caminhoMp4 }),
+    abrirProjeto: (pasta) => invoke(c.abrirProjeto, { pasta }),
+    salvarProjeto: () => invoke(c.salvarProjeto),
+    projetosRecentes: () => invoke(c.projetosRecentes),
+    aplicarEdicao: (edicao) => invoke(c.aplicarEdicao, { edicao }),
+    desfazer: () => invoke(c.desfazer),
+    refazer: () => invoke(c.refazer),
+    formaDeOnda: (fonte, pontos) => invoke(c.formaDeOnda, { fonte, pontos }),
+    urlDeMidia: (pasta, arquivo) => converterCaminho(`${pasta}/${arquivo}`),
+    tocar: (deMs, ateMs = null) => invoke(c.tocar, { deMs, ateMs }),
+    pausar: () => invoke(c.pausar),
+    posicionar: (ms) => invoke(c.posicionar, { ms }),
+    ouvirOriginal: (fala) => invoke(c.ouvirOriginal, { fala }),
+    ouvirTake: (take) => invoke(c.ouvirTake, { take }),
+    listarDispositivos: () => invoke(c.listarDispositivos),
+    escolherEntrada: (participante, entradaId) => invoke(c.escolherEntrada, { participante, entradaId }),
+    escolherSaida: (saidaId) => invoke(c.escolherSaida, { saidaId }),
+    iniciarSessao: (modo, jogadores) => invoke(c.iniciarSessao, { modo, jogadores }),
+    entrarSalaLan: (codigoOuEndereco, nome) => invoke(c.entrarSalaLan, { codigoOuEndereco, nome }),
+    infoSalaLan: () => invoke(c.infoSalaLan),
+    comandoSessao: (participante, comando) => invoke(c.comandoSessao, { participante, comando }),
+    iniciarGravacao: (participante, fala) => invoke(c.iniciarGravacao, { participante, fala }),
+    pararGravacao: (participante) => invoke(c.pararGravacao, { participante }),
+    resultadoCena: () => invoke(c.resultadoCena),
+    exportarMp4: (destino) => invoke(c.exportarMp4, { destino }),
+    exportarWav: (destino) => invoke(c.exportarWav, { destino }),
+    cancelarExportacao: () => invoke(c.cancelarExportacao),
+    perfilAtual: () => invoke(c.perfilAtual),
+    listarPerfis: () => invoke(c.listarPerfis),
+    criarPerfil: (nome) => invoke(c.criarPerfil, { nome }),
+    escolherPerfil: (id) => invoke(c.escolherPerfil, { id }),
+    ...dialogos,
+    aoRelogio: (f) => ouvir(EVENTOS.relogio, f),
+    aoNivelEntrada: (f) => ouvir(EVENTOS.nivelEntrada, f),
+    aoEstadoGravacao: (f) => ouvir(EVENTOS.estadoGravacao, f),
+    aoSessao: (f) => ouvir(EVENTOS.sessao, f),
+    aoProjeto: (f) => ouvir(EVENTOS.projeto, f),
+    aoExportacao: (f) => ouvir(EVENTOS.exportacao, f),
+    aoDispositivos: (f) => ouvir(EVENTOS.dispositivos, f),
+  };
 }

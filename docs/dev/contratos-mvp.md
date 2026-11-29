@@ -1,0 +1,220 @@
+# Contratos entre as frentes do MVP — change `build-mvp`
+
+Escrito em 29/11/2026. Telas aprovadas: <https://claude.ai/artifact/VWU4MwR4hQMuaiiyBM2fm4>
+(Início, Editor, Estúdio, Sala, Resultado). Este documento fixa o que cada frente entrega e
+consome. Mudar um item marcado CONTRATO exige atualizar este arquivo e avisar a Integração.
+
+## 1. Donos das pastas
+
+| Frente | Pastas | Não toca em |
+|---|---|---|
+| P — Projeto | `crates/dubsim-project/` (exceto `model.rs` e `edit.rs`, que são CONTRATO) | resto |
+| A — Áudio e mídia | `crates/dubsim-audio/`, `crates/dubsim-media/`, `crates/dubsim-effects/` | resto |
+| S — Pontuação e rede | `crates/dubsim-scoring/`, `crates/dubsim-net/` | resto |
+| U — Interface | `apps/desktop/src/` (exceto `tipos/` e `servicos/nucleo.ts`), `apps/desktop/package.json`, `index.html`, `vite.config.ts` | `src-tauri/` |
+| Integração | `apps/desktop/src-tauri/`, `apps/desktop/src/tipos/`, `apps/desktop/src/servicos/nucleo.ts`, `Cargo.toml` raiz, `docs/`, `openspec/` | — |
+
+Regras comuns: CLAUDE.md; testes com o ID do requisito no nome; `cargo fmt`, `cargo clippy
+--all-targets -- -D warnings` e `cargo test` limpos na sua crate; nenhuma dependência copyleft
+(GPL/LGPL/AGPL) linkada; textos de interface e documentação em PT-BR.
+
+## 2. Tipos já escritos (CONTRATO)
+
+- `crates/dubsim-project/src/model.rs`: `Project`, `VideoRef`, `MediaSource`, `AudioLayer`,
+  `LayerKind`, `Clip`, `Take`, `StoredScore`, ids `ProjectId`, `LayerId`, `ClipId`, `SourceId`.
+- `crates/dubsim-project/src/edit.rs`: `Edit`.
+- `crates/dubsim-effects`: `CadeiaConfig`, `EfeitoConfig`, `TipoEfeito` (formato da V5).
+- Espelhos TypeScript: `apps/desktop/src/tipos/projeto.ts`, `tipos/estudio.ts`, `tipos/sessao.ts`.
+- Interface da ponte: `apps/desktop/src/servicos/nucleo.ts` (`Nucleo`, `COMANDOS`, `EVENTOS`).
+
+## 3. API Rust esperada pela Integração
+
+### 3.1 `dubsim-project` (Frente P)
+
+```rust
+pub struct Editor { .. }                       // dono do Project + pilhas de desfazer/refazer
+impl Editor {
+    pub fn new(project: Project) -> Self;
+    pub fn project(&self) -> &Project;
+    pub fn apply(&mut self, edit: Edit) -> Result<(), EditError>;   // desfazível
+    pub fn undo(&mut self) -> bool;  pub fn redo(&mut self) -> bool; // >= 100 passos (RF-EDT-07)
+    pub fn can_undo(&self) -> bool;  pub fn can_redo(&self) -> bool;
+    pub fn is_dirty(&self) -> bool;  pub fn mark_saved(&mut self);
+    /// Take novo vira o ativo da fala (RF-DUB-07). Não entra no desfazer.
+    pub fn add_take(&mut self, take: Take, source: MediaSource) -> Result<(), EditError>;
+    pub fn set_take_score(&mut self, take: &TakeId, score: StoredScore) -> Result<(), EditError>;
+}
+pub enum EditError { .. }  // thiserror; mensagem em PT-BR pronta para a interface
+
+impl Project {
+    /// Projeto novo a partir de MP4 importado (RF-EDT-10): uma camada "Áudio original"
+    /// (LayerKind::Original) com um clipe do arquivo inteiro; sem personagens nem falas.
+    pub fn from_import(id: ProjectId, name: String, video: VideoRef, original: MediaSource) -> Self;
+    pub fn to_script(&self) -> dubsim_domain::Script;   // para o núcleo de sessão
+    pub fn validate(&self) -> Result<(), Vec<ProjectError>>; // RF-DUB-02 + clipes válidos
+    /// Plano de mixagem: QUEM toca, QUANDO e com que ganho/efeitos. Regra de negócio aqui;
+    /// a Frente A só executa o plano.
+    pub fn mix_plan(&self, purpose: MixPurpose) -> MixPlan;
+}
+pub enum MixPurpose {
+    Editor,                                  // respeita mudo/solo; takes ativos tocam
+    Rehearsal { line: LineId },              // tudo, com a voz original (ensaio, RF-DUB-04)
+    Recording { line: LineId },              // sem a voz do personagem da fala (RF-DUB-04)
+    Export,                                  // takes ativos substituem a voz original
+}
+pub struct MixPlan { pub duration_ms: Ms, pub items: Vec<MixItem> }
+pub struct MixItem {
+    pub source: SourceId, pub source_in_ms: Ms, pub start_ms: Ms, pub duration_ms: Ms,
+    pub gain_db: f32,                         // clipe/take + camada somados
+    pub effects: Vec<CadeiaConfig>,           // na ordem: do clipe/take, depois da camada
+    pub mute_ranges: Vec<(Ms, Ms)>,           // trechos silenciados (tempo da timeline)
+}
+// persistência (RF-PRJ-01 a 05): arquivo `projeto.json` na pasta do projeto
+pub fn save(dir: &Path, p: &Project) -> Result<(), PersistError>;       // temp + rename
+pub fn load(dir: &Path) -> Result<Project, PersistError>;               // recusa versão futura
+pub fn save_autosave(dir: &Path, p: &Project) -> Result<(), PersistError>;
+pub fn recover(dir: &Path) -> Result<Option<Project>, PersistError>;    // autosave mais novo
+```
+
+Regras do `mix_plan` (mudo de voz original):
+- `Recording { line }` e `Export`: camadas `Character { c }` ficam mudas na janela de cada fala
+  de `c` que tem take ativo (Export) ou na fala gravada (Recording); a camada `Original` fica
+  muda na janela da fala gravada (Recording) e nas janelas das falas com take ativo (Export),
+  com margem de 150 ms antes e depois. Personagem sem take mantém a voz original.
+- `Recording`: takes ativos de outras falas tocam; o take da própria fala não.
+- Mudo/solo das camadas valem em `Editor`; em `Export` valem mudo e volume, solo não.
+
+### 3.2 `dubsim-effects` (Frente A)
+
+Já é a V5 promovida. Acrescentar só o necessário para mixagem estéreo (`Cadeia` por canal).
+
+### 3.3 `dubsim-audio` (Frente A)
+
+```rust
+pub mod wav;    // read_wav(path) -> Audio { sample_rate, channels, samples: Vec<f32> };
+                // WavRecorder: gravação incremental durável (RF-DUB-08): cabeçalho
+                // atualizado e sync_all pelo menos a cada 1 s; finish() -> duração.
+pub trait SourceLoader: Send + Sync { fn load(&self, id: &SourceId) -> Result<Arc<Audio>, AudioError>; }
+pub struct FolderLoader { .. } // carrega <pasta>/<MediaSource.file>, com cache, a partir do Project
+pub fn render(plan: &MixPlan, loader: &dyn SourceLoader, from_ms: Ms, to_ms: Ms, sample_rate: u32)
+    -> Result<Vec<f32>, AudioError>;           // estéreo intercalado; transição de 5 ms nas bordas
+pub fn peaks(audio: &Audio, points: usize) -> Vec<f32>;   // 0..1, para a forma de onda
+pub fn write_wav(path: &Path, sample_rate: u32, channels: u16, samples: &[f32]) -> io::Result<()>;
+
+pub struct AudioEngine { .. }                  // cpal; relógio mestre = amostras tocadas
+impl AudioEngine {
+    pub fn new(sink: Arc<dyn Fn(EngineEvent) + Send + Sync>) -> Result<Self, AudioError>;
+    pub fn devices(&self) -> Devices;          // entradas e saídas com id estável e nome
+    pub fn set_output(&self, id: Option<&str>) -> Result<(), AudioError>;
+    pub fn set_input(&self, participant: &ParticipantId, id: Option<&str>) -> Result<(), AudioError>;
+    pub fn load_mix(&self, stereo_48k: Arc<Vec<f32>>);   // mix pronto (render) a tocar
+    pub fn play(&self, from_ms: Ms, until_ms: Option<Ms>);
+    pub fn pause(&self);  pub fn seek(&self, ms: Ms);
+    pub fn position_ms(&self) -> Ms;  pub fn is_playing(&self) -> bool;
+    pub fn start_recording(&self, participant: &ParticipantId, path: &Path) -> Result<(), AudioError>;
+    pub fn stop_recording(&self, participant: &ParticipantId) -> Result<RecordedTake, AudioError>;
+    pub fn set_latency_ms(&self, ms: i64);     // compensação (RF-AUD-05)
+}
+pub enum EngineEvent { Clock { position_ms: Ms, playing: bool },          // ~30 por segundo
+                       Level { participant: ParticipantId, rms_db: f32, peak_db: f32 },
+                       DevicesChanged(Devices), Error(String) }
+pub struct RecordedTake { pub path: PathBuf, pub timeline_start_ms: Ms, pub duration_ms: Ms, pub sample_rate: u32 }
+```
+- `RecordedTake.timeline_start_ms` = posição do relógio quando a gravação começou, já
+  descontada a latência configurada.
+- Dois microfones ao mesmo tempo (mesmo PC, RF-LOC-03): um gravador por participante.
+- Abrir o microfone pelo id escolhido, nunca pelo "padrão" (V3).
+- Lista de dispositivos verificada a cada 1 s; mudança gera `DevicesChanged` (RF-AUD-04).
+
+### 3.4 `dubsim-media` (Frente A)
+
+```rust
+pub struct Ffmpeg { .. }
+impl Ffmpeg {
+    /// Ordem: variável DUBSIM_FFMPEG; ao lado do executável (`ffmpeg.exe` ou
+    /// `ffmpeg-x86_64-pc-windows-msvc.exe`); PATH.
+    pub fn locate() -> Result<Self, MediaError>;
+    pub fn probe(&self, input: &Path) -> Result<MediaInfo, MediaError>;
+    pub fn extract_audio(&self, input: &Path, out_wav: &Path, progress: &dyn Fn(f32), cancel: &AtomicBool)
+        -> Result<(), MediaError>;               // WAV PCM 48 kHz estéreo
+    pub fn export_mp4(&self, video: &Path, audio_wav: &Path, out: &Path, progress: &dyn Fn(f32),
+        cancel: &AtomicBool) -> Result<(), MediaError>;   // -c:v copy + AAC; temp + rename
+}
+pub struct MediaInfo { pub duration_ms: Ms, pub video: Option<VideoInfo>, pub audio: Option<AudioInfo> }
+pub struct VideoInfo { pub width: u32, pub height: u32, pub fps_num: u32, pub fps_den: u32, pub codec: String }
+pub struct AudioInfo { pub sample_rate: u32, pub channels: u16 }
+```
+
+### 3.5 `dubsim-scoring` (Frente S)
+
+```rust
+pub struct Rules { pub version: u32, .. }  impl Rules { pub fn v1() -> Self; }
+pub struct TakeWindow { pub line_start_ms: i64, pub line_end_ms: i64 } // relativo ao início do arquivo
+pub struct TakeScore { pub total: u8, pub sync: u8, pub coverage: u8, pub technical: u8,
+                       pub hint: String, pub rules_version: u32, pub voice_detected: bool }
+pub fn score_take(mono: &[f32], sample_rate: u32, w: TakeWindow, rules: &Rules) -> TakeScore; // determinística
+impl From<&TakeScore> for dubsim_project::StoredScore;
+pub struct SceneScore { pub total: u8, pub grade: String }    // "S","A","B","C","D"
+pub fn scene_score(lines: &[(Ms, Option<u8>)], rules: &Rules) -> SceneScore; // ponderada (RF-SCO-03)
+pub struct ProfileStore { .. }   // JSON em uma pasta; perfis locais (RF-SCO-06 a 08)
+impl ProfileStore {
+    pub fn open(dir: &Path) -> Result<Self, ScoringError>;
+    pub fn list(&self) -> Vec<Profile>;  pub fn create(&mut self, name: &str) -> Result<Profile, ScoringError>;
+    pub fn get(&self, id: &str) -> Option<Profile>;
+    pub fn record(&mut self, id: &str, entry: ResultEntry) -> Result<XpGain, ScoringError>;
+}
+pub fn challenges(scene: &SceneResultInput) -> Vec<ChallengeResult>;   // RF-SCO-05
+```
+Os nomes dos campos de `Profile` serializado seguem `Perfil` em `tipos/estudio.ts`.
+
+### 3.6 `dubsim-net` (Frente S)
+
+```rust
+pub fn room_code() -> String;                                    // 6 caracteres sem ambíguos
+pub struct LanTransport { .. }                                   // impl dubsim_transport::Transport
+impl LanTransport {
+    pub fn host(local: ParticipantId, port: u16) -> io::Result<Self>;    // 0 = porta livre
+    pub fn join(local: ParticipantId, host_addr: SocketAddr) -> io::Result<Self>;
+    pub fn local_addr(&self) -> SocketAddr;
+}
+pub mod discovery {   // UDP broadcast na sub-rede
+    pub fn announce(code: &str, tcp_port: u16) -> io::Result<AnnounceHandle>;  // para no Drop
+    pub fn find(code: &str, timeout: Duration) -> io::Result<Option<SocketAddr>>;
+}
+```
+Precisa passar em `dubsim_transport::contract::run_all` (via `ContractNetwork` em loopback)
+e na suíte `dubsim-contract-tests` como terceiro transporte.
+
+## 4. Comandos e eventos Tauri (Integração ↔ Frente U)
+
+Nomes em `servicos/nucleo.ts` (`COMANDOS`, `EVENTOS`). Retornos e eventos usam os tipos de
+`tipos/*.ts`. Erros voltam como texto em PT-BR (rejeição da Promise).
+
+| Comando | Argumentos | Retorno |
+|---|---|---|
+| `projeto_importar_mp4` | `caminhoMp4` | `ProjetoAberto` (projeto criado em Documentos\Simulador de Dublagem\<nome>) |
+| `projeto_abrir` / `projeto_salvar` / `projeto_recentes` | `pasta` / — / — | `ProjetoAberto` / `ProjetoAberto` / `ProjetoResumo[]` |
+| `editor_aplicar` / `editor_desfazer` / `editor_refazer` | `edicao` / — / — | `ProjetoAberto` |
+| `midia_forma_de_onda` | `fonte`, `pontos` | `number[]` |
+| `reproducao_tocar` / `_pausar` / `_posicionar` | `deMs`, `ateMs` / — / `ms` | — |
+| `estudio_ouvir_original` / `estudio_ouvir_take` | `fala` / `take` | — |
+| `dispositivos_listar` / `dispositivo_escolher_entrada` / `dispositivo_escolher_saida` | — / `participante`, `entradaId` / `saidaId` | `Dispositivos` / — / — |
+| `sessao_iniciar` | `modo`, `jogadores` | `SessionView` |
+| `sessao_lan_entrar` / `sessao_lan_info` | `codigoOuEndereco`, `nome` / — | `SessionView` / `InfoSalaLan \| null` |
+| `sessao_comando` | `participante`, `comando` | `SessionView` |
+| `gravacao_iniciar` / `gravacao_parar` | `participante`, `fala` / `participante` | — / `TakeGravado` |
+| `cena_resultado` | — | `ResultadoCena` |
+| `exportar_mp4` / `exportar_wav` / `exportar_cancelar` | `destino` / `destino` / — | — |
+| `perfil_atual` / `perfis_listar` / `perfil_criar` / `perfil_escolher` | — / — / `nome` / `id` | `Perfil` / `Perfil[]` / `Perfil` / `Perfil` |
+
+Eventos: `relogio` (`Relogio`, ~30/s), `nivel_entrada`, `gravacao_estado` (contagem 3-2-1 antes
+de gravar), `sessao_atualizada`, `projeto_atualizado`, `exportacao_progresso`,
+`dispositivos_mudaram`.
+
+Fluxo de gravação: `gravacao_iniciar` toca a cena desde `fala.start_ms - 3000` (pré-roll,
+RF-DUB-05) sem a voz do personagem, emite `gravacao_estado` com contagem 3, 2, 1, começa a
+gravar no início do pré-roll e para sozinho em `fala.end_ms + 1000` (pós-roll) ou em
+`gravacao_parar`. O take salvo é pontuado, entra no projeto como ativo e volta em `TakeGravado`.
+
+Vídeo: a interface toca o `<video>` mudo e o escraviza ao evento `relogio` (correção por
+`currentTime` quando a diferença passar de 1 quadro; a V1 mede isso no Windows).

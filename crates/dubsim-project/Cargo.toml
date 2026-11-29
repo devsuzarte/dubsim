@@ -1,0 +1,18 @@
+[package]
+name = "dubsim-project"
+description = "Projeto de dublagem: modelo em camadas, edições desfazíveis, validação e persistência (RF-EDT-*, RF-PRJ-*)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+dubsim-domain.workspace = true
+dubsim-effects.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

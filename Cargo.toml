@@ -5,6 +5,12 @@ members = [
     "crates/dubsim-session",
     "crates/dubsim-transport",
     "crates/dubsim-contract-tests",
+    "crates/dubsim-effects",
+    "crates/dubsim-project",
+    "crates/dubsim-scoring",
+    "crates/dubsim-media",
+    "crates/dubsim-audio",
+    "crates/dubsim-net",
     "apps/desktop/src-tauri",  # app Tauri (fora de default-members: exige bibliotecas de interface)
 ]
 # Núcleo: compila e testa em Linux sem bibliotecas de interface (RNF-WIN-12).
@@ -13,6 +19,12 @@ default-members = [
     "crates/dubsim-session",
     "crates/dubsim-transport",
     "crates/dubsim-contract-tests",
+    "crates/dubsim-effects",
+    "crates/dubsim-project",
+    "crates/dubsim-scoring",
+    "crates/dubsim-media",
+    "crates/dubsim-audio",
+    "crates/dubsim-net",
 ]
 exclude = ["spikes"]
 
@@ -30,3 +42,17 @@ sha2 = "0.10"
 dubsim-domain = { path = "crates/dubsim-domain" }
 dubsim-session = { path = "crates/dubsim-session" }
 dubsim-transport = { path = "crates/dubsim-transport" }
+dubsim-effects = { path = "crates/dubsim-effects" }
+dubsim-project = { path = "crates/dubsim-project" }
+dubsim-scoring = { path = "crates/dubsim-scoring" }
+dubsim-media = { path = "crates/dubsim-media" }
+dubsim-audio = { path = "crates/dubsim-audio" }
+dubsim-net = { path = "crates/dubsim-net" }
+
+# Áudio precisa de otimização mesmo em desenvolvimento para não estourar o buffer.
+[profile.dev.package.dubsim-effects]
+opt-level = 2
+[profile.dev.package.dubsim-audio]
+opt-level = 2
+[profile.dev.package.rustfft]
+opt-level = 3
