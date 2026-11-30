@@ -167,7 +167,9 @@ fn rf_edt_06_editor_respeita_mudo_e_solo() {
     assert_eq!(plano.items.len(), 5, "três clipes e dois takes");
     // Na prévia, como na exportação, o take ativo substitui a voz original.
     assert!(plano.items.iter().any(|i| !i.mute_ranges.is_empty()));
-    assert!(itens_da_fonte(&plano, "arq-t1").iter().all(|i| i.mute_ranges.is_empty()));
+    assert!(itens_da_fonte(&plano, "arq-t1")
+        .iter()
+        .all(|i| i.mute_ranges.is_empty()));
 
     p.layers[1].solo = true; // solo na Capitã
     let plano = p.mix_plan(MixPurpose::Editor);

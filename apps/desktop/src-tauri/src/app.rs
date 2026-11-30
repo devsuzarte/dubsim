@@ -1,0 +1,1246 @@
+//! Núcleo do app desktop, independente do Tauri para poder ser testado no Linux.
+//!
+//! Liga as crates (`dubsim-project`, `dubsim-audio`, `dubsim-media`, `dubsim-scoring`,
+//! `dubsim-session`, `dubsim-net`) e fala com a interface só por retornos e pelo
+//! [`Emissor`] de eventos. Nenhuma regra de negócio nova mora aqui: cada decisão é
+//! delegada à crate dona (CLAUDE.md, regras 2 e 3).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use dubsim_audio::{AudioEngine, EngineEvent, FolderLoader, SourceLoader};
+use dubsim_domain::{LineId, Ms, ParticipantId, TakeId};
+use dubsim_media::Ffmpeg;
+use dubsim_project::{
+    Edit, Editor, MediaSource, MixPurpose, Project, ProjectId, SourceId, StoredScore, Take,
+    VideoRef,
+};
+use serde::Serialize;
+
+use crate::dto::*;
+use crate::sessao::Sessoes;
+
+/// Taxa de amostragem interna da mixagem e da gravação.
+pub const TAXA: u32 = 48_000;
+/// Pré-roll e pós-roll da gravação (RF-DUB-05).
+pub const PRE_ROLL_MS: Ms = 3_000;
+pub const POS_ROLL_MS: Ms = 1_000;
+
+/// Nomes dos eventos (espelhados em `src/servicos/nucleo.ts`, `EVENTOS`).
+pub mod evento {
+    pub const RELOGIO: &str = "relogio";
+    pub const NIVEL_ENTRADA: &str = "nivel_entrada";
+    pub const GRAVACAO: &str = "gravacao_estado";
+    pub const SESSAO: &str = "sessao_atualizada";
+    pub const PROJETO: &str = "projeto_atualizado";
+    pub const EXPORTACAO: &str = "exportacao_progresso";
+    pub const DISPOSITIVOS: &str = "dispositivos_mudaram";
+}
+
+/// Saída de eventos para a interface (Tauri no app, gravador nos testes).
+pub trait Emissor: Send + Sync {
+    fn emitir(&self, evento: &str, payload: serde_json::Value);
+    /// Libera a pasta do projeto para o `<video>` (protocolo de assets do Tauri).
+    fn liberar_pasta(&self, _pasta: &Path) {}
+}
+
+pub type Resultado<T> = Result<T, String>;
+
+fn agora_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+fn trava<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Pastas usadas pelo app.
+#[derive(Debug, Clone)]
+pub struct Pastas {
+    /// Onde novos projetos são criados (Documentos\Simulador de Dublagem).
+    pub projetos: PathBuf,
+    /// Dados do app (perfis, recentes, cache da LAN).
+    pub dados: PathBuf,
+}
+
+/// Projeto aberto: pasta + editor + carregador de áudio.
+pub struct ProjetoAtivo {
+    pub pasta: PathBuf,
+    pub editor: Editor,
+    pub loader: Arc<FolderLoader>,
+    /// Somente leitura (cópia recebida do host na LAN).
+    pub somente_leitura: bool,
+}
+
+/// Que mixagem está carregada no motor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MixCarregada {
+    Nenhuma,
+    Editor(u64),
+    Outra,
+}
+
+/// Resultado da última gravação de cada participante.
+type SlotTake = Arc<Mutex<Option<Resultado<TakeGravado>>>>;
+
+struct GravacaoAtiva {
+    parar: Arc<AtomicBool>,
+    resultado: SlotTake,
+    fim: Option<thread::JoinHandle<()>>,
+}
+
+/// Estado do app.
+pub struct App {
+    pub emissor: Arc<dyn Emissor>,
+    pub pastas: Pastas,
+    pub projeto: Mutex<Option<ProjetoAtivo>>,
+    motor: Mutex<Option<Arc<AudioEngine>>>,
+    mix: Mutex<MixCarregada>,
+    versao_projeto: AtomicU64,
+    gravacoes: Mutex<BTreeMap<String, GravacaoAtiva>>,
+    entradas: Mutex<BTreeMap<String, String>>,
+    /// Participantes com microfone já aberto no motor.
+    entradas_abertas: Mutex<std::collections::BTreeSet<String>>,
+    exportando: Arc<AtomicBool>,
+    cancelar_export: Mutex<Option<Arc<AtomicBool>>>,
+    pub sessoes: Sessoes,
+    perfis: Mutex<Option<dubsim_scoring::ProfileStore>>,
+    perfil_atual: Mutex<Option<String>>,
+    ultimo_registro: Mutex<Option<String>>,
+}
+
+impl App {
+    pub fn new(emissor: Arc<dyn Emissor>, pastas: Pastas) -> Arc<Self> {
+        let _ = fs::create_dir_all(&pastas.projetos);
+        let _ = fs::create_dir_all(&pastas.dados);
+        Arc::new(Self {
+            emissor,
+            pastas,
+            projeto: Mutex::new(None),
+            motor: Mutex::new(None),
+            mix: Mutex::new(MixCarregada::Nenhuma),
+            versao_projeto: AtomicU64::new(0),
+            gravacoes: Mutex::new(BTreeMap::new()),
+            entradas: Mutex::new(BTreeMap::new()),
+            entradas_abertas: Mutex::new(Default::default()),
+            exportando: Arc::new(AtomicBool::new(false)),
+            cancelar_export: Mutex::new(None),
+            sessoes: Sessoes::default(),
+            perfis: Mutex::new(None),
+            perfil_atual: Mutex::new(None),
+            ultimo_registro: Mutex::new(None),
+        })
+    }
+
+    pub fn emitir<T: Serialize>(&self, evento: &str, payload: &T) {
+        if let Ok(v) = serde_json::to_value(payload) {
+            self.emissor.emitir(evento, v);
+        }
+    }
+
+    // ------------------------------------------------------------------ motor de áudio
+
+    /// Cria o motor de áudio na primeira vez que for preciso.
+    pub fn motor(self: &Arc<Self>) -> Resultado<Arc<AudioEngine>> {
+        let mut g = trava(&self.motor);
+        if let Some(m) = g.as_ref() {
+            return Ok(m.clone());
+        }
+        let fraco = Arc::downgrade(self);
+        let sink = Arc::new(move |ev: EngineEvent| {
+            if let Some(app) = fraco.upgrade() {
+                app.ao_evento_do_motor(ev);
+            }
+        });
+        let motor = Arc::new(
+            AudioEngine::new(sink).map_err(|e| format!("Não foi possível abrir o áudio: {e}"))?,
+        );
+        *g = Some(motor.clone());
+        Ok(motor)
+    }
+
+    fn ao_evento_do_motor(&self, ev: EngineEvent) {
+        match ev {
+            EngineEvent::Clock {
+                position_ms,
+                playing,
+            } => self.emitir(
+                evento::RELOGIO,
+                &Relogio {
+                    posicao_ms: position_ms,
+                    tocando: playing,
+                },
+            ),
+            EngineEvent::Level {
+                participant,
+                rms_db,
+                peak_db,
+            } => self.emitir(
+                evento::NIVEL_ENTRADA,
+                &NivelEntrada {
+                    participante: participant.to_string(),
+                    rms_db,
+                    pico_db: peak_db,
+                },
+            ),
+            EngineEvent::DevicesChanged(d) => {
+                self.emitir(evento::DISPOSITIVOS, &converter_dispositivos(&d))
+            }
+            EngineEvent::Error(msg) => {
+                eprintln!("[áudio] {msg}");
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ projeto
+
+    fn aberto(&self, p: &ProjetoAtivo) -> ProjetoAberto {
+        ProjetoAberto {
+            pasta: p.pasta.to_string_lossy().into_owned(),
+            projeto: p.editor.project().clone(),
+            pode_desfazer: p.editor.can_undo(),
+            pode_refazer: p.editor.can_redo(),
+            alterado: p.editor.is_dirty(),
+        }
+    }
+
+    /// Aplica `f` ao projeto aberto e avisa a interface.
+    fn com_projeto<T>(
+        self: &Arc<Self>,
+        f: impl FnOnce(&mut ProjetoAtivo) -> Resultado<T>,
+    ) -> Resultado<(T, ProjetoAberto)> {
+        let (r, aberto) = {
+            let mut g = trava(&self.projeto);
+            let p = g.as_mut().ok_or("Nenhum projeto aberto.")?;
+            let r = f(p)?;
+            (r, self.aberto(p))
+        };
+        self.versao_projeto.fetch_add(1, Ordering::SeqCst);
+        self.emitir(evento::PROJETO, &aberto);
+        Ok((r, aberto))
+    }
+
+    pub fn projeto_aberto(&self) -> Resultado<ProjetoAberto> {
+        let g = trava(&self.projeto);
+        let p = g.as_ref().ok_or("Nenhum projeto aberto.")?;
+        Ok(self.aberto(p))
+    }
+
+    fn ativar(
+        self: &Arc<Self>,
+        pasta: PathBuf,
+        projeto: Project,
+        somente_leitura: bool,
+    ) -> ProjetoAberto {
+        self.emissor.liberar_pasta(&pasta);
+        let loader = Arc::new(FolderLoader::from_project(pasta.clone(), &projeto));
+        let ativo = ProjetoAtivo {
+            pasta,
+            editor: Editor::new(projeto),
+            loader,
+            somente_leitura,
+        };
+        let aberto = self.aberto(&ativo);
+        *trava(&self.projeto) = Some(ativo);
+        self.versao_projeto.fetch_add(1, Ordering::SeqCst);
+        *trava(&self.mix) = MixCarregada::Nenhuma;
+        self.emitir(evento::PROJETO, &aberto);
+        aberto
+    }
+
+    /// RF-EDT-10: cria um projeto a partir de um MP4.
+    pub fn importar_mp4(self: &Arc<Self>, caminho: &Path) -> Resultado<ProjetoAberto> {
+        let ffmpeg = Ffmpeg::locate().map_err(|e| e.to_string())?;
+        let info = ffmpeg.probe(caminho).map_err(|e| e.to_string())?;
+        let video = info
+            .video
+            .clone()
+            .ok_or("O arquivo escolhido não tem vídeo. Escolha um MP4 com vídeo.")?;
+        if info.audio.is_none() {
+            return Err("O vídeo escolhido não tem áudio para dublar.".into());
+        }
+        let nome = caminho
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Projeto".into());
+        let pasta = pasta_livre(&self.pastas.projetos, &nome);
+        let midia = pasta.join("midia");
+        fs::create_dir_all(&midia)
+            .map_err(|e| format!("Não foi possível criar a pasta do projeto: {e}"))?;
+        let resultado = (|| -> Resultado<Project> {
+            fs::copy(caminho, midia.join("video.mp4"))
+                .map_err(|e| format!("Não foi possível copiar o vídeo: {e}"))?;
+            let cancelar = AtomicBool::new(false);
+            ffmpeg
+                .extract_audio(caminho, &midia.join("original.wav"), &|_| {}, &cancelar)
+                .map_err(|e| e.to_string())?;
+            let wav = dubsim_audio::wav::read_wav(&midia.join("original.wav"))
+                .map_err(|e| e.to_string())?;
+            let duracao_audio = (wav.samples.len() as u64 / wav.channels.max(1) as u64) * 1000
+                / wav.sample_rate.max(1) as u64;
+            let original = MediaSource {
+                id: SourceId::new("original"),
+                file: "midia/original.wav".into(),
+                duration_ms: duracao_audio,
+                sample_rate: wav.sample_rate,
+                channels: wav.channels,
+            };
+            let video_ref = VideoRef {
+                file: "midia/video.mp4".into(),
+                duration_ms: info.duration_ms,
+                width: video.width,
+                height: video.height,
+                fps_num: video.fps_num,
+                fps_den: video.fps_den,
+            };
+            let id = ProjectId::new(
+                pasta
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or(nome.clone()),
+            );
+            let projeto = Project::from_import(id, nome.clone(), video_ref, original);
+            dubsim_project::save(&pasta, &projeto).map_err(|e| e.to_string())?;
+            Ok(projeto)
+        })();
+        let projeto = match resultado {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&pasta);
+                return Err(e);
+            }
+        };
+        let aberto = self.ativar(pasta.clone(), projeto, false);
+        self.registrar_recente(&aberto);
+        Ok(aberto)
+    }
+
+    /// RF-PRJ-01 e 03: abre a pasta do projeto, recuperando o salvamento automático se for mais novo.
+    pub fn abrir(self: &Arc<Self>, pasta: &Path) -> Resultado<ProjetoAberto> {
+        let projeto = match dubsim_project::recover(pasta).map_err(|e| e.to_string())? {
+            Some(p) => p,
+            None => dubsim_project::load(pasta).map_err(|e| e.to_string())?,
+        };
+        let aberto = self.ativar(pasta.to_path_buf(), projeto, false);
+        self.registrar_recente(&aberto);
+        Ok(aberto)
+    }
+
+    pub fn salvar(self: &Arc<Self>) -> Resultado<ProjetoAberto> {
+        let ((), aberto) = self.com_projeto(|p| {
+            if p.somente_leitura {
+                return Ok(());
+            }
+            dubsim_project::save(&p.pasta, p.editor.project()).map_err(|e| e.to_string())?;
+            p.editor.mark_saved();
+            Ok(())
+        })?;
+        self.registrar_recente(&aberto);
+        Ok(aberto)
+    }
+
+    /// Salvamento automático (RF-PRJ-02), chamado depois de cada alteração.
+    fn salvar_automatico(&self) {
+        let g = trava(&self.projeto);
+        if let Some(p) = g.as_ref() {
+            if !p.somente_leitura && p.editor.is_dirty() {
+                let _ = dubsim_project::save_autosave(&p.pasta, p.editor.project());
+            }
+        }
+    }
+
+    pub fn aplicar(self: &Arc<Self>, edicao: Edit) -> Resultado<ProjetoAberto> {
+        let ((), aberto) = self.com_projeto(|p| {
+            if p.somente_leitura {
+                return Err(
+                    "Este projeto é do anfitrião da sala e não pode ser editado aqui.".into(),
+                );
+            }
+            p.editor.apply(edicao).map_err(|e| e.to_string())
+        })?;
+        self.salvar_automatico();
+        Ok(aberto)
+    }
+
+    pub fn desfazer(self: &Arc<Self>) -> Resultado<ProjetoAberto> {
+        let (_, aberto) = self.com_projeto(|p| Ok(p.editor.undo()))?;
+        self.salvar_automatico();
+        Ok(aberto)
+    }
+
+    pub fn refazer(self: &Arc<Self>) -> Resultado<ProjetoAberto> {
+        let (_, aberto) = self.com_projeto(|p| Ok(p.editor.redo()))?;
+        self.salvar_automatico();
+        Ok(aberto)
+    }
+
+    pub fn forma_de_onda(&self, fonte: &str, pontos: usize) -> Resultado<Vec<f32>> {
+        let loader = {
+            let g = trava(&self.projeto);
+            g.as_ref().ok_or("Nenhum projeto aberto.")?.loader.clone()
+        };
+        let audio = loader
+            .load(&SourceId::new(fonte))
+            .map_err(|e| e.to_string())?;
+        Ok(dubsim_audio::peaks(&audio, pontos.clamp(1, 20_000)))
+    }
+
+    // ------------------------------------------------------------------ pacote .dub e biblioteca
+
+    /// RF-PRJ-10: importa um pacote `.dub` para a biblioteca e abre a cena.
+    pub fn importar_pacote(self: &Arc<Self>, caminho: &Path) -> Resultado<ProjetoAberto> {
+        let manifesto = dubsim_project::ler_manifesto(caminho).map_err(|e| e.to_string())?;
+        let pasta = pasta_livre(&self.pastas.projetos, &manifesto.nome);
+        let projeto =
+            dubsim_project::importar_pacote(caminho, &pasta).map_err(|e| e.to_string())?;
+        let aberto = self.ativar(pasta, projeto, false);
+        self.registrar_recente(&aberto);
+        Ok(aberto)
+    }
+
+    /// RF-PRJ-09: gera o pacote `.dub` do projeto aberto.
+    pub fn exportar_pacote(
+        self: &Arc<Self>,
+        destino: &Path,
+        incluir_gravacoes: bool,
+    ) -> Resultado<()> {
+        let (pasta, projeto, somente_leitura) = {
+            let g = trava(&self.projeto);
+            let p = g.as_ref().ok_or("Nenhum projeto aberto.")?;
+            (
+                p.pasta.clone(),
+                p.editor.project().clone(),
+                p.somente_leitura,
+            )
+        };
+        if !somente_leitura {
+            self.salvar()?;
+        }
+        dubsim_project::exportar_pacote(&pasta, &projeto, destino, incluir_gravacoes)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// RF-PRJ-11: todos os projetos da pasta do app, do mais recente ao mais antigo.
+    pub fn biblioteca(&self) -> Vec<ProjetoResumo> {
+        let classificacoes: BTreeMap<String, Option<String>> = self
+            .recentes()
+            .into_iter()
+            .map(|r| (r.pasta, r.classificacao))
+            .collect();
+        let mut lista = Vec::new();
+        let Ok(entradas) = fs::read_dir(&self.pastas.projetos) else {
+            return lista;
+        };
+        for e in entradas.flatten() {
+            let pasta = e.path();
+            let arquivo = pasta.join(dubsim_project::PROJECT_FILE);
+            let Ok(p) = dubsim_project::load(&pasta) else {
+                continue;
+            };
+            let atualizado = fs::metadata(&arquivo)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or_default();
+            let chave = pasta.to_string_lossy().into_owned();
+            lista.push(ProjetoResumo {
+                classificacao: classificacoes.get(&chave).cloned().flatten(),
+                pasta: chave,
+                nome: p.name.clone(),
+                duracao_ms: p.duration_ms,
+                personagens: p.characters.len(),
+                falas: p.lines.len(),
+                atualizado_em_ms: atualizado,
+            });
+        }
+        lista.sort_by_key(|r| std::cmp::Reverse(r.atualizado_em_ms));
+        lista
+    }
+
+    // ------------------------------------------------------------------ recentes
+
+    fn arquivo_recentes(&self) -> PathBuf {
+        self.pastas.dados.join("recentes.json")
+    }
+
+    pub fn recentes(&self) -> Vec<ProjetoResumo> {
+        let lista: Vec<ProjetoResumo> = fs::read(self.arquivo_recentes())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        lista
+            .into_iter()
+            .filter(|r| Path::new(&r.pasta).join("projeto.json").exists())
+            .collect()
+    }
+
+    fn registrar_recente(&self, aberto: &ProjetoAberto) {
+        self.registrar_recente_com(aberto, None);
+    }
+
+    fn registrar_recente_com(&self, aberto: &ProjetoAberto, classificacao: Option<String>) {
+        let mut lista = self.recentes();
+        let anterior = lista
+            .iter()
+            .find(|r| r.pasta == aberto.pasta)
+            .and_then(|r| r.classificacao.clone());
+        lista.retain(|r| r.pasta != aberto.pasta);
+        let p = &aberto.projeto;
+        lista.insert(
+            0,
+            ProjetoResumo {
+                pasta: aberto.pasta.clone(),
+                nome: p.name.clone(),
+                duracao_ms: p.duration_ms,
+                personagens: p.characters.len(),
+                falas: p.lines.len(),
+                classificacao: classificacao.or(anterior),
+                atualizado_em_ms: agora_ms(),
+            },
+        );
+        lista.truncate(20);
+        if let Ok(b) = serde_json::to_vec_pretty(&lista) {
+            let _ = fs::write(self.arquivo_recentes(), b);
+        }
+    }
+
+    // ------------------------------------------------------------------ reprodução
+
+    /// Renderiza e carrega no motor a mixagem pedida.
+    fn carregar_mix(self: &Arc<Self>, finalidade: MixPurpose) -> Resultado<Arc<AudioEngine>> {
+        let motor = self.motor()?;
+        let editor = matches!(finalidade, MixPurpose::Editor);
+        let versao = self.versao_projeto.load(Ordering::SeqCst);
+        if editor && *trava(&self.mix) == MixCarregada::Editor(versao) {
+            return Ok(motor);
+        }
+        let (plano, loader) = {
+            let g = trava(&self.projeto);
+            let p = g.as_ref().ok_or("Nenhum projeto aberto.")?;
+            (p.editor.project().mix_plan(finalidade), p.loader.clone())
+        };
+        let amostras = dubsim_audio::render(&plano, loader.as_ref(), 0, plano.duration_ms, TAXA)
+            .map_err(|e| e.to_string())?;
+        motor.load_mix(Arc::new(amostras));
+        *trava(&self.mix) = if editor {
+            MixCarregada::Editor(versao)
+        } else {
+            MixCarregada::Outra
+        };
+        Ok(motor)
+    }
+
+    pub fn tocar(self: &Arc<Self>, de_ms: Ms, ate_ms: Option<Ms>) -> Resultado<()> {
+        let motor = self.carregar_mix(MixPurpose::Editor)?;
+        motor.play(de_ms, ate_ms);
+        Ok(())
+    }
+
+    pub fn pausar(self: &Arc<Self>) -> Resultado<()> {
+        if let Some(m) = trava(&self.motor).as_ref() {
+            m.pause();
+        }
+        Ok(())
+    }
+
+    pub fn posicionar(self: &Arc<Self>, ms: Ms) -> Resultado<()> {
+        let motor = self.motor()?;
+        motor.seek(ms);
+        self.emitir(
+            evento::RELOGIO,
+            &Relogio {
+                posicao_ms: ms,
+                tocando: motor.is_playing(),
+            },
+        );
+        Ok(())
+    }
+
+    fn fala(&self, fala: &str) -> Resultado<dubsim_domain::Line> {
+        let g = trava(&self.projeto);
+        let p = g.as_ref().ok_or("Nenhum projeto aberto.")?;
+        p.editor
+            .project()
+            .lines
+            .iter()
+            .find(|l| l.id.as_str() == fala)
+            .cloned()
+            .ok_or_else(|| format!("A fala «{fala}» não existe neste projeto."))
+    }
+
+    /// Ensaio: toca a fala com a voz original (RF-DUB-04).
+    pub fn ouvir_original(self: &Arc<Self>, fala: &str) -> Resultado<()> {
+        let linha = self.fala(fala)?;
+        let motor = self.carregar_mix(MixPurpose::Rehearsal {
+            line: linha.id.clone(),
+        })?;
+        motor.play(linha.start_ms.saturating_sub(500), Some(linha.end_ms + 300));
+        Ok(())
+    }
+
+    pub fn ouvir_take(self: &Arc<Self>, take: &str) -> Resultado<()> {
+        let (inicio, fim) = {
+            let g = trava(&self.projeto);
+            let p = g.as_ref().ok_or("Nenhum projeto aberto.")?;
+            let t = p
+                .editor
+                .project()
+                .takes
+                .iter()
+                .find(|t| t.id.as_str() == take)
+                .ok_or_else(|| format!("O take «{take}» não existe."))?;
+            let inicio = t.start_ms + t.trim_in_ms;
+            (inicio, inicio + t.duration_ms)
+        };
+        let motor = self.carregar_mix(MixPurpose::Editor)?;
+        motor.play(inicio, Some(fim));
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ dispositivos
+
+    pub fn dispositivos(self: &Arc<Self>) -> Resultado<Dispositivos> {
+        Ok(converter_dispositivos(&self.motor()?.devices()))
+    }
+
+    pub fn escolher_entrada(self: &Arc<Self>, participante: &str, id: &str) -> Resultado<()> {
+        self.motor()?
+            .set_input(&ParticipantId::new(participante), Some(id))
+            .map_err(|e| e.to_string())?;
+        trava(&self.entradas).insert(participante.into(), id.into());
+        trava(&self.entradas_abertas).insert(participante.into());
+        Ok(())
+    }
+
+    /// Entrada virtual (sem microfone) para testes de ponta a ponta.
+    #[doc(hidden)]
+    pub fn entrada_virtual(
+        self: &Arc<Self>,
+        participante: &str,
+    ) -> Resultado<dubsim_audio::VirtualInput> {
+        let v = self
+            .motor()?
+            .virtual_input(&ParticipantId::new(participante), TAXA)
+            .map_err(|e| e.to_string())?;
+        trava(&self.entradas_abertas).insert(participante.into());
+        Ok(v)
+    }
+
+    pub fn escolher_saida(self: &Arc<Self>, id: &str) -> Resultado<()> {
+        self.motor()?
+            .set_output(Some(id))
+            .map_err(|e| e.to_string())
+    }
+
+    // ------------------------------------------------------------------ gravação
+
+    /// Grava uma fala: pré-roll com contagem, gravação, pós-roll, nota e take ativo.
+    pub fn iniciar_gravacao(self: &Arc<Self>, participante: &str, fala: &str) -> Resultado<()> {
+        if trava(&self.gravacoes)
+            .values()
+            .any(|g| g.fim.as_ref().is_some_and(|h| !h.is_finished()))
+        {
+            return Err("Já existe uma gravação em andamento.".into());
+        }
+        let linha = self.fala(fala)?;
+        self.sessoes
+            .verificar_gravacao(self, participante, &linha)?;
+        let motor = self.carregar_mix(MixPurpose::Recording {
+            line: linha.id.clone(),
+        })?;
+        let participante_id = ParticipantId::new(participante);
+        if !trava(&self.entradas_abertas).contains(participante) {
+            let entrada = trava(&self.entradas).get(participante).cloned();
+            motor
+                .set_input(&participante_id, entrada.as_deref())
+                .map_err(|e| e.to_string())?;
+            trava(&self.entradas_abertas).insert(participante.into());
+        }
+
+        let (pasta, take_id) = {
+            let g = trava(&self.projeto);
+            let p = g.as_ref().ok_or("Nenhum projeto aberto.")?;
+            let n = p.editor.project().takes.len() + 1;
+            let mut id = format!("take-{n}");
+            let mut k = n;
+            while p.editor.project().takes.iter().any(|t| t.id.as_str() == id)
+                || p.pasta.join("takes").join(format!("{id}.wav")).exists()
+            {
+                k += 1;
+                id = format!("take-{k}");
+            }
+            (p.pasta.clone(), id)
+        };
+        let dir_takes = pasta.join("takes");
+        fs::create_dir_all(&dir_takes)
+            .map_err(|e| format!("Não foi possível criar a pasta dos takes: {e}"))?;
+        let arquivo = dir_takes.join(format!("{take_id}.wav"));
+
+        let inicio = linha.start_ms.saturating_sub(PRE_ROLL_MS);
+        let fim = linha.end_ms + POS_ROLL_MS;
+        motor.play(inicio, Some(fim));
+        motor
+            .start_recording(&participante_id, &arquivo)
+            .map_err(|e| e.to_string())?;
+
+        let parar = Arc::new(AtomicBool::new(false));
+        let slot: SlotTake = Arc::new(Mutex::new(None));
+        let app = self.clone();
+        let (p2, f2, parar2, slot2, motor2) = (
+            participante.to_string(),
+            linha.clone(),
+            parar.clone(),
+            slot.clone(),
+            motor.clone(),
+        );
+        let fim_thread = thread::spawn(move || {
+            let mut ultimo = None;
+            loop {
+                let pos = motor2.position_ms();
+                let falta = f2.start_ms.saturating_sub(pos);
+                let contagem = if pos < f2.start_ms {
+                    Some(falta.div_ceil(1000).min(3) as u8)
+                } else {
+                    None
+                };
+                if contagem != ultimo {
+                    ultimo = contagem;
+                    app.emitir(
+                        evento::GRAVACAO,
+                        &EstadoGravacao {
+                            participante: p2.clone(),
+                            fala: f2.id.to_string(),
+                            fase: if contagem.is_some() {
+                                "contagem"
+                            } else {
+                                "gravando"
+                            },
+                            contagem,
+                            mensagem: None,
+                        },
+                    );
+                }
+                if parar2.load(Ordering::SeqCst) || pos >= fim || !motor2.is_playing() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+            motor2.pause();
+            let r = app.concluir_take(&p2, &f2, TakeId::new(take_id), &motor2);
+            let estado = match &r {
+                Ok(_) => EstadoGravacao {
+                    participante: p2.clone(),
+                    fala: f2.id.to_string(),
+                    fase: "concluida",
+                    contagem: None,
+                    mensagem: None,
+                },
+                Err(e) => EstadoGravacao {
+                    participante: p2.clone(),
+                    fala: f2.id.to_string(),
+                    fase: "erro",
+                    contagem: None,
+                    mensagem: Some(e.clone()),
+                },
+            };
+            *trava(&slot2) = Some(r);
+            app.emitir(evento::GRAVACAO, &estado);
+        });
+        trava(&self.gravacoes).insert(
+            participante.into(),
+            GravacaoAtiva {
+                parar,
+                resultado: slot,
+                fim: Some(fim_thread),
+            },
+        );
+        Ok(())
+    }
+
+    fn concluir_take(
+        self: &Arc<Self>,
+        participante: &str,
+        linha: &dubsim_domain::Line,
+        take_id: TakeId,
+        motor: &AudioEngine,
+    ) -> Resultado<TakeGravado> {
+        let gravado = motor
+            .stop_recording(&ParticipantId::new(participante))
+            .map_err(|e| e.to_string())?;
+        let audio = dubsim_audio::wav::read_wav(&gravado.path).map_err(|e| e.to_string())?;
+        let mono = mono(&audio.samples, audio.channels);
+        let janela = dubsim_scoring::TakeWindow {
+            line_start_ms: linha.start_ms as i64 - gravado.timeline_start_ms as i64,
+            line_end_ms: linha.end_ms as i64 - gravado.timeline_start_ms as i64,
+        };
+        let nota = dubsim_scoring::score_take(
+            &mono,
+            audio.sample_rate,
+            janela,
+            &dubsim_scoring::Rules::v1(),
+        );
+        let guardada = StoredScore::from(&nota);
+        let pasta = gravado
+            .path
+            .parent()
+            .and_then(|p| p.parent())
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let relativo = gravado
+            .path
+            .strip_prefix(&pasta)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| format!("takes/{take_id}.wav"));
+        let fonte = MediaSource {
+            id: SourceId::new(take_id.as_str()),
+            file: relativo,
+            duration_ms: gravado.duration_ms,
+            sample_rate: audio.sample_rate,
+            channels: audio.channels,
+        };
+        let take = Take {
+            id: take_id.clone(),
+            line: linha.id.clone(),
+            participant: ParticipantId::new(participante),
+            source: fonte.id.clone(),
+            start_ms: gravado.timeline_start_ms,
+            trim_in_ms: 0,
+            duration_ms: gravado.duration_ms,
+            gain_db: 0.0,
+            effects: Default::default(),
+            score: Some(guardada.clone()),
+        };
+        let ((), _) = self.com_projeto(|p| {
+            p.editor
+                .add_take(take.clone(), fonte.clone())
+                .map_err(|e| e.to_string())?;
+            p.editor
+                .set_take_score(&take.id, guardada.clone())
+                .map_err(|e| e.to_string())?;
+            p.loader = Arc::new(FolderLoader::new(
+                p.pasta.clone(),
+                p.editor.project().sources.clone(),
+            ));
+            if !p.somente_leitura {
+                dubsim_project::save(&p.pasta, p.editor.project()).map_err(|e| e.to_string())?;
+                p.editor.mark_saved();
+            }
+            Ok(())
+        })?;
+        self.sessoes
+            .take_entregue(self, participante, linha, &take, &gravado.path)?;
+        Ok(TakeGravado {
+            take,
+            nota: guardada,
+        })
+    }
+
+    /// Para a gravação (ou espera ela terminar sozinha) e devolve o take.
+    pub fn parar_gravacao(self: &Arc<Self>, participante: &str) -> Resultado<TakeGravado> {
+        let (parar, slot, fim) = {
+            let mut g = trava(&self.gravacoes);
+            let ativa = g
+                .get_mut(participante)
+                .ok_or("Nenhuma gravação deste jogador.")?;
+            (
+                ativa.parar.clone(),
+                ativa.resultado.clone(),
+                ativa.fim.take(),
+            )
+        };
+        parar.store(true, Ordering::SeqCst);
+        if let Some(h) = fim {
+            let _ = h.join();
+        }
+        let r = trava(&slot)
+            .clone()
+            .unwrap_or_else(|| Err("A gravação não terminou.".into()));
+        r
+    }
+
+    // ------------------------------------------------------------------ resultado e perfis
+
+    fn com_perfis<T>(
+        &self,
+        f: impl FnOnce(&mut dubsim_scoring::ProfileStore, &mut Option<String>) -> Resultado<T>,
+    ) -> Resultado<T> {
+        let mut g = trava(&self.perfis);
+        if g.is_none() {
+            *g = Some(
+                dubsim_scoring::ProfileStore::open(&self.pastas.dados.join("perfis"))
+                    .map_err(|e| e.to_string())?,
+            );
+        }
+        let store = g.as_mut().expect("aberto acima");
+        let mut atual = trava(&self.perfil_atual);
+        if atual.is_none() {
+            let escolhido = fs::read_to_string(self.pastas.dados.join("perfil-atual.txt"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|id| store.get(id).is_some());
+            *atual = match escolhido {
+                Some(id) => Some(id),
+                None => match store.list().into_iter().next() {
+                    Some(p) => Some(p.id.clone()),
+                    None => Some(store.create("Jogador 1").map_err(|e| e.to_string())?.id),
+                },
+            };
+        }
+        f(store, &mut atual)
+    }
+
+    pub fn perfil_atual(&self) -> Resultado<dubsim_scoring::Profile> {
+        self.com_perfis(|s, atual| {
+            let id = atual.clone().unwrap_or_default();
+            s.get(&id).ok_or_else(|| "Perfil não encontrado.".into())
+        })
+    }
+
+    pub fn perfis(&self) -> Resultado<Vec<dubsim_scoring::Profile>> {
+        self.com_perfis(|s, _| Ok(s.list()))
+    }
+
+    pub fn criar_perfil(&self, nome: &str) -> Resultado<dubsim_scoring::Profile> {
+        let p = self.com_perfis(|s, _| s.create(nome).map_err(|e| e.to_string()))?;
+        self.escolher_perfil(&p.id)
+    }
+
+    pub fn escolher_perfil(&self, id: &str) -> Resultado<dubsim_scoring::Profile> {
+        let p = self.com_perfis(|s, atual| {
+            let p = s.get(id).ok_or("Perfil não encontrado.")?;
+            *atual = Some(id.to_string());
+            Ok(p)
+        })?;
+        let _ = fs::write(self.pastas.dados.join("perfil-atual.txt"), id);
+        Ok(p)
+    }
+
+    /// RF-SCO-03, 05, 07 e 08: nota da cena, desafios e XP do perfil atual.
+    pub fn resultado_cena(self: &Arc<Self>) -> Resultado<ResultadoCena> {
+        let aberto = self.projeto_aberto()?;
+        let p = &aberto.projeto;
+        let regras = dubsim_scoring::Rules::v1();
+        let mut falas = Vec::new();
+        let mut entradas = Vec::new();
+        let mut somas: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+        for l in &p.lines {
+            let take = p
+                .active_takes
+                .get(&l.id)
+                .and_then(|id| p.takes.iter().find(|t| &t.id == id));
+            let nota = take.and_then(|t| t.score.clone());
+            let dur = l.end_ms.saturating_sub(l.start_ms);
+            entradas.push((dur, nota.as_ref().map(|n| n.total)));
+            if let Some(n) = &nota {
+                for (k, v) in &n.components {
+                    let e = somas.entry(k.clone()).or_default();
+                    e.0 += *v as u64 * dur;
+                    e.1 += dur;
+                }
+            }
+            falas.push(ResultadoFala {
+                fala: l.id.to_string(),
+                personagem: l.character.to_string(),
+                participante: take.map(|t| t.participant.to_string()),
+                take: take.map(|t| t.id.to_string()),
+                nota,
+            });
+        }
+        let cena = dubsim_scoring::scene_score(&entradas, &regras);
+        let componentes: BTreeMap<String, u8> = somas
+            .into_iter()
+            .map(|(k, (s, d))| (k, (s / d.max(1)) as u8))
+            .collect();
+        let entrada_desafios = dubsim_scoring::SceneResultInput {
+            lines: p
+                .lines
+                .iter()
+                .zip(&falas)
+                .map(|(l, f)| dubsim_scoring::LineResultInput {
+                    duration_ms: l.end_ms.saturating_sub(l.start_ms),
+                    score: f.nota.as_ref().map(dubsim_scoring::LineScore::from_stored),
+                })
+                .collect(),
+        };
+        let desafios = dubsim_scoring::challenges_with(&entrada_desafios, &regras);
+        let cumpridos = desafios.iter().filter(|d| d.concluido).count() as u32;
+        // Registra no perfil uma vez por combinação de takes ativos.
+        let chave = format!("{}|{:?}", aberto.pasta, p.active_takes);
+        let mut xp_ganho = 0;
+        if trava(&self.ultimo_registro).as_deref() != Some(chave.as_str())
+            && !p.active_takes.is_empty()
+        {
+            let entrada = dubsim_scoring::ResultEntry {
+                projeto: p.name.clone(),
+                nota: cena.total,
+                classificacao: cena.grade.clone(),
+                em_ms: agora_ms(),
+                desafios_cumpridos: cumpridos,
+            };
+            xp_ganho = self.com_perfis(|s, atual| {
+                let id = atual.clone().unwrap_or_default();
+                s.record(&id, entrada)
+                    .map(|g| g.xp_ganho.min(u32::MAX as u64) as u32)
+                    .map_err(|e| e.to_string())
+            })?;
+            *trava(&self.ultimo_registro) = Some(chave);
+            self.registrar_recente_com(&aberto, Some(cena.grade.clone()));
+        }
+        Ok(ResultadoCena {
+            nota: cena.total,
+            classificacao: cena.grade,
+            componentes,
+            falas,
+            xp_ganho,
+            desafios: desafios
+                .into_iter()
+                .map(|d| Desafio {
+                    id: d.id,
+                    nome: d.nome,
+                    concluido: d.concluido,
+                })
+                .collect(),
+            regras_versao: regras.version,
+        })
+    }
+
+    // ------------------------------------------------------------------ exportação
+
+    fn progresso(&self, fase: &'static str, fracao: f32, destino: &Path, mensagem: Option<String>) {
+        self.emitir(
+            evento::EXPORTACAO,
+            &ProgressoExportacao {
+                fase,
+                fracao,
+                destino: destino.to_string_lossy().into_owned(),
+                mensagem,
+            },
+        );
+    }
+
+    /// RF-PRJ-06 e 07: exporta MP4 (vídeo copiado + áudio AAC) ou WAV em segundo plano.
+    pub fn exportar(self: &Arc<Self>, destino: PathBuf, mp4: bool) -> Resultado<()> {
+        if self.exportando.swap(true, Ordering::SeqCst) {
+            return Err("Já existe uma exportação em andamento.".into());
+        }
+        let preparacao = (|| -> Resultado<_> {
+            let g = trava(&self.projeto);
+            let p = g.as_ref().ok_or("Nenhum projeto aberto.")?;
+            let projeto = p.editor.project();
+            let video = projeto.video.as_ref().map(|v| p.pasta.join(&v.file));
+            if mp4 && video.is_none() {
+                return Err("Este projeto não tem vídeo para exportar em MP4.".into());
+            }
+            Ok((
+                projeto.mix_plan(MixPurpose::Export),
+                p.loader.clone(),
+                p.pasta.clone(),
+                video,
+            ))
+        })();
+        let (plano, loader, pasta, video) = match preparacao {
+            Ok(v) => v,
+            Err(e) => {
+                self.exportando.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+        };
+        let cancelar = Arc::new(AtomicBool::new(false));
+        *trava(&self.cancelar_export) = Some(cancelar.clone());
+        let app = self.clone();
+        thread::spawn(move || {
+            let r = (|| -> Resultado<bool> {
+                app.progresso("mixando", 0.0, &destino, None);
+                let amostras =
+                    dubsim_audio::render(&plano, loader.as_ref(), 0, plano.duration_ms, TAXA)
+                        .map_err(|e| e.to_string())?;
+                if cancelar.load(Ordering::SeqCst) {
+                    return Ok(false);
+                }
+                if !mp4 {
+                    dubsim_audio::write_wav(&destino, TAXA, 2, &amostras)
+                        .map_err(|e| e.to_string())?;
+                    return Ok(true);
+                }
+                let dir = pasta.join("exportacao");
+                fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let wav = dir.join("mix.wav");
+                dubsim_audio::write_wav(&wav, TAXA, 2, &amostras).map_err(|e| e.to_string())?;
+                app.progresso("codificando", 0.3, &destino, None);
+                let ffmpeg = Ffmpeg::locate().map_err(|e| e.to_string())?;
+                let video = video.expect("verificado acima");
+                let res = ffmpeg.export_mp4(
+                    &video,
+                    &wav,
+                    &destino,
+                    &|f| {
+                        app.progresso("codificando", 0.3 + 0.7 * f.clamp(0.0, 1.0), &destino, None)
+                    },
+                    &cancelar,
+                );
+                let _ = fs::remove_file(&wav);
+                if cancelar.load(Ordering::SeqCst) {
+                    return Ok(false);
+                }
+                res.map_err(|e| e.to_string())?;
+                Ok(true)
+            })();
+            match r {
+                Ok(true) => app.progresso("concluida", 1.0, &destino, None),
+                Ok(false) => app.progresso("cancelada", 0.0, &destino, None),
+                Err(e) => app.progresso("erro", 0.0, &destino, Some(e)),
+            }
+            app.exportando.store(false, Ordering::SeqCst);
+        });
+        Ok(())
+    }
+
+    pub fn cancelar_exportacao(&self) {
+        if let Some(c) = trava(&self.cancelar_export).as_ref() {
+            c.store(true, Ordering::SeqCst);
+        }
+    }
+
+    // ------------------------------------------------------------------ usado pela LAN
+
+    /// Abre como somente leitura a cópia do projeto recebida do anfitrião.
+    pub fn abrir_copia_lan(self: &Arc<Self>, pasta: &Path) -> Resultado<ProjetoAberto> {
+        let projeto = dubsim_project::load(pasta).map_err(|e| e.to_string())?;
+        Ok(self.ativar(pasta.to_path_buf(), projeto, true))
+    }
+
+    /// Recebe no anfitrião o take de um participante remoto: guarda, pontua e ativa.
+    pub fn receber_take_remoto(
+        self: &Arc<Self>,
+        participante: &str,
+        linha_id: &LineId,
+        take_id: &TakeId,
+        bytes: &[u8],
+        inicio_ms: Ms,
+    ) -> Resultado<()> {
+        let linha = self.fala(linha_id.as_str())?;
+        let pasta = trava(&self.projeto)
+            .as_ref()
+            .ok_or("Nenhum projeto aberto.")?
+            .pasta
+            .clone();
+        let dir = pasta.join("takes");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let id = format!("{participante}-{take_id}");
+        let caminho = dir.join(format!("{id}.wav"));
+        crate::sessao::gravar_duravel(&caminho, bytes)?;
+        let audio = dubsim_audio::wav::read_wav(&caminho).map_err(|e| e.to_string())?;
+        let mono = mono(&audio.samples, audio.channels);
+        let duracao = (mono.len() as u64) * 1000 / audio.sample_rate.max(1) as u64;
+        let janela = dubsim_scoring::TakeWindow {
+            line_start_ms: linha.start_ms as i64 - inicio_ms as i64,
+            line_end_ms: linha.end_ms as i64 - inicio_ms as i64,
+        };
+        let nota = StoredScore::from(&dubsim_scoring::score_take(
+            &mono,
+            audio.sample_rate,
+            janela,
+            &dubsim_scoring::Rules::v1(),
+        ));
+        let fonte = MediaSource {
+            id: SourceId::new(id.clone()),
+            file: format!("takes/{id}.wav"),
+            duration_ms: duracao,
+            sample_rate: audio.sample_rate,
+            channels: audio.channels,
+        };
+        let take = Take {
+            id: TakeId::new(id),
+            line: linha.id.clone(),
+            participant: ParticipantId::new(participante),
+            source: fonte.id.clone(),
+            start_ms: inicio_ms,
+            trim_in_ms: 0,
+            duration_ms: duracao,
+            gain_db: 0.0,
+            effects: Default::default(),
+            score: Some(nota.clone()),
+        };
+        self.com_projeto(|p| {
+            p.editor
+                .add_take(take.clone(), fonte)
+                .map_err(|e| e.to_string())?;
+            p.editor
+                .set_take_score(&take.id, nota)
+                .map_err(|e| e.to_string())?;
+            p.loader = Arc::new(FolderLoader::new(
+                p.pasta.clone(),
+                p.editor.project().sources.clone(),
+            ));
+            dubsim_project::save(&p.pasta, p.editor.project()).map_err(|e| e.to_string())?;
+            p.editor.mark_saved();
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
+/// Mistura os canais em mono para a pontuação.
+pub fn mono(amostras: &[f32], canais: u16) -> Vec<f32> {
+    let c = canais.max(1) as usize;
+    if c == 1 {
+        return amostras.to_vec();
+    }
+    amostras
+        .chunks(c)
+        .map(|q| q.iter().sum::<f32>() / c as f32)
+        .collect()
+}
+
+/// Pasta nova e livre para um projeto (`Nome`, `Nome (2)`, ...).
+pub fn pasta_livre(base: &Path, nome: &str) -> PathBuf {
+    let limpo: String = nome
+        .chars()
+        .map(|c| {
+            if "<>:\"/\\|?*".contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let limpo = limpo.trim().trim_end_matches('.').to_string();
+    let limpo = if limpo.is_empty() {
+        "Projeto".to_string()
+    } else {
+        limpo
+    };
+    let mut caminho = base.join(&limpo);
+    let mut n = 2;
+    while caminho.exists() {
+        caminho = base.join(format!("{limpo} ({n})"));
+        n += 1;
+    }
+    caminho
+}
+
+fn converter_dispositivos(d: &dubsim_audio::Devices) -> Dispositivos {
+    let conv = |v: &Vec<dubsim_audio::Device>| {
+        v.iter()
+            .map(|x| Dispositivo {
+                id: x.id.clone(),
+                nome: x.nome.clone(),
+                padrao: x.padrao,
+            })
+            .collect()
+    };
+    Dispositivos {
+        entradas: conv(&d.entradas),
+        saidas: conv(&d.saidas),
+    }
+}

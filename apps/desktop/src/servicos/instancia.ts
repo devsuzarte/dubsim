@@ -1,0 +1,53 @@
+// Escolhe a implementação do núcleo: Tauri (app desktop) ou simulada (navegador e testes).
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { criarNucleoTauri, type Nucleo } from "./nucleo";
+import { criarNucleoSimulado } from "./nucleoSimulado";
+
+export interface InstanciaNucleo {
+  nucleo: Nucleo;
+  /** true fora do Tauri: os dados são de demonstração, não vêm do núcleo Rust */
+  simulado: boolean;
+}
+
+/** Roda dentro da janela do Tauri? */
+export function dentroDoTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+function caminhoUnico(r: string | string[] | null): string | null {
+  if (r === null) return null;
+  return Array.isArray(r) ? (r[0] ?? null) : r;
+}
+
+/** Diálogos do sistema via @tauri-apps/plugin-dialog. */
+const dialogosTauri: Pick<Nucleo, "escolherArquivoMp4" | "escolherPastaProjeto" | "escolherDestino"> = {
+  async escolherArquivoMp4() {
+    const r = await open({
+      title: "Escolha o vídeo MP4",
+      multiple: false,
+      directory: false,
+      filters: [{ name: "Vídeo MP4", extensions: ["mp4"] }],
+    });
+    return caminhoUnico(r);
+  },
+  async escolherPastaProjeto() {
+    const r = await open({ title: "Escolha a pasta do projeto", multiple: false, directory: true });
+    return caminhoUnico(r);
+  },
+  async escolherDestino(nomeSugerido, extensao) {
+    const nome = extensao === "mp4" ? "Vídeo MP4" : "Áudio WAV";
+    return save({
+      title: "Salvar como",
+      defaultPath: `${nomeSugerido}.${extensao}`,
+      filters: [{ name: nome, extensions: [extensao] }],
+    });
+  },
+};
+
+export function criarInstancia(): InstanciaNucleo {
+  if (dentroDoTauri()) {
+    return { nucleo: criarNucleoTauri(dialogosTauri, (c) => convertFileSrc(c)), simulado: false };
+  }
+  return { nucleo: criarNucleoSimulado(), simulado: true };
+}

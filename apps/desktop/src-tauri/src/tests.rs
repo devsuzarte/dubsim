@@ -1,0 +1,374 @@
+//! Testes do shell sem a janela: contrato dos nomes com a interface e fluxos do [`App`].
+
+use super::app::{evento, App, Emissor, Pastas};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+/// Guarda os eventos emitidos para conferência.
+#[derive(Default)]
+pub struct Gravador(pub Mutex<Vec<(String, serde_json::Value)>>);
+
+impl Emissor for Gravador {
+    fn emitir(&self, e: &str, v: serde_json::Value) {
+        self.0.lock().unwrap().push((e.to_string(), v));
+    }
+}
+
+fn nomes_do_bloco(ts: &str, bloco: &str) -> Vec<String> {
+    let inicio = ts.find(bloco).expect("bloco no nucleo.ts");
+    let resto = &ts[inicio..];
+    let fim = resto.find("} as const").expect("fim do bloco");
+    resto[..fim]
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            let (_, v) = l.split_once(": \"")?;
+            Some(v.trim_end_matches("\",").trim_end_matches('"').to_string())
+        })
+        .collect()
+}
+
+/// Todo comando listado em `COMANDOS` (nucleo.ts) existe como `#[tauri::command]` registrado.
+#[test]
+fn contrato_comandos_da_interface_existem_no_rust() {
+    let ts = include_str!("../../src/servicos/nucleo.ts");
+    let rs = include_str!("lib.rs");
+    let comandos = nomes_do_bloco(ts, "export const COMANDOS");
+    assert!(comandos.len() >= 30, "comandos lidos: {comandos:?}");
+    for c in comandos {
+        assert!(
+            rs.contains(&format!("comando!({c}(")),
+            "comando `{c}` sem implementação"
+        );
+        assert!(
+            rs.contains(&format!("            {c},")),
+            "comando `{c}` fora do generate_handler"
+        );
+    }
+}
+
+#[test]
+fn contrato_eventos_da_interface_batem_com_o_rust() {
+    let ts = include_str!("../../src/servicos/nucleo.ts");
+    let eventos = nomes_do_bloco(ts, "export const EVENTOS");
+    let rust = [
+        evento::RELOGIO,
+        evento::NIVEL_ENTRADA,
+        evento::GRAVACAO,
+        evento::SESSAO,
+        evento::PROJETO,
+        evento::EXPORTACAO,
+        evento::DISPOSITIVOS,
+    ];
+    let mut a = eventos.clone();
+    a.sort();
+    let mut b: Vec<String> = rust.iter().map(|s| s.to_string()).collect();
+    b.sort();
+    assert_eq!(a, b);
+}
+
+pub fn app_de_teste(dir: &Path) -> (Arc<App>, Arc<Gravador>) {
+    let g = Arc::new(Gravador::default());
+    let app = App::new(
+        g.clone(),
+        Pastas {
+            projetos: dir.join("projetos"),
+            dados: dir.join("dados"),
+        },
+    );
+    (app, g)
+}
+
+#[test]
+fn rf_sco_06_perfil_padrao_criado_na_primeira_vez() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _) = app_de_teste(dir.path());
+    let p = app.perfil_atual().expect("perfil");
+    assert_eq!(app.perfil_atual().unwrap().id, p.id);
+    let novo = app.criar_perfil("Ana").unwrap();
+    assert_eq!(app.perfil_atual().unwrap().id, novo.id);
+}
+
+// ------------------------------------------------------------------ ponta a ponta
+
+use dubsim_domain::CharacterId;
+use dubsim_project::Edit;
+use dubsim_session::{Command, SessionState};
+use std::time::{Duration, Instant};
+
+/// MP4 curto gerado com o FFmpeg do sistema (pula o teste se não houver FFmpeg).
+fn mp4_de_teste(dir: &Path, segundos: u32) -> Option<std::path::PathBuf> {
+    let f = dubsim_media::Ffmpeg::locate().ok()?;
+    let destino = dir.join("Cena de teste.mp4");
+    let d = segundos.to_string();
+    let ok = std::process::Command::new(f.ffmpeg_path())
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+        ])
+        .arg(format!("testsrc=size=160x120:rate=30:duration={d}"))
+        .args(["-f", "lavfi", "-i"])
+        .arg(format!("sine=frequency=330:sample_rate=48000:duration={d}"))
+        .args(["-c:v", "mpeg4", "-c:a", "aac", "-shortest"])
+        .arg(&destino)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    ok.then_some(destino)
+}
+
+/// Importa o MP4 e marca a Capitã com uma fala de 1,0 s a 2,0 s.
+fn preparar_cena(app: &Arc<App>, mp4: &Path) {
+    let aberto = app.importar_mp4(mp4).expect("importar");
+    assert_eq!(aberto.projeto.layers.len(), 1, "só o Áudio original");
+    app.aplicar(Edit::AddCharacter {
+        name: "Capitã".into(),
+    })
+    .unwrap();
+    app.aplicar(Edit::AddLine {
+        character: CharacterId::new("capita"),
+        start_ms: 1_000,
+        end_ms: 2_000,
+        text: "Segurem firme!".into(),
+    })
+    .unwrap();
+}
+
+fn esperar(limite: Duration, mut f: impl FnMut() -> bool) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < limite {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    false
+}
+
+/// Empurra voz sintética (tom de 220 Hz) na entrada virtual enquanto o relógio roda.
+fn falar(entrada: dubsim_audio::VirtualInput, ms: u64) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let bloco = 480; // 10 ms
+        let mut n = 0u64;
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(ms) {
+            let amostras: Vec<f32> = (0..bloco)
+                .map(|i| {
+                    let k = (n + i as u64) as f32;
+                    0.3 * (2.0 * std::f32::consts::PI * 220.0 * k / 48_000.0).sin()
+                })
+                .collect();
+            n += bloco as u64;
+            entrada.push(&amostras);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    })
+}
+
+#[test]
+fn rf_edt_10_rf_dub_11_rf_prj_09_10_11_importar_gravar_pontuar_exportar() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mp4) = mp4_de_teste(dir.path(), 3) else {
+        eprintln!("teste pulado: FFmpeg indisponível");
+        return;
+    };
+    let (app, eventos) = app_de_teste(dir.path());
+    preparar_cena(&app, &mp4);
+
+    // Sozinho: a sessão já começa gravando.
+    let view = app
+        .sessoes
+        .iniciar(
+            &app,
+            crate::sessao::Modo::Sozinho,
+            &[crate::dto::JogadorLocal {
+                id: "j1".into(),
+                nome: "Jogador 1".into(),
+            }],
+        )
+        .unwrap();
+    assert_eq!(view.state, SessionState::Recording);
+
+    let voz = falar(app.entrada_virtual("j1").unwrap(), 3_500);
+    app.iniciar_gravacao("j1", "fala-1").unwrap();
+    assert!(
+        esperar(Duration::from_secs(10), || {
+            eventos
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(e, v)| e == evento::GRAVACAO && v["fase"] == "concluida")
+        }),
+        "a gravação terminou sozinha no pós-roll"
+    );
+    let gravado = app.parar_gravacao("j1").unwrap();
+    voz.join().unwrap();
+    assert!(gravado.nota.components.contains_key("sync"));
+    let contagens: Vec<_> = eventos
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(e, v)| e == evento::GRAVACAO && v["fase"] == "contagem")
+        .map(|(_, v)| v["contagem"].as_u64().unwrap())
+        .collect();
+    assert!(!contagens.is_empty(), "houve contagem antes da fala");
+
+    let aberto = app.projeto_aberto().unwrap();
+    assert_eq!(aberto.projeto.takes.len(), 1);
+    assert!(Path::new(&aberto.pasta)
+        .join("takes")
+        .join("take-1.wav")
+        .is_file());
+
+    let r = app.resultado_cena().unwrap();
+    assert_eq!(r.falas.len(), 1);
+    assert!(r.falas[0].nota.is_some());
+    assert!(r.xp_ganho > 0, "primeiro resultado rende XP");
+    assert_eq!(app.resultado_cena().unwrap().xp_ganho, 0, "sem XP repetido");
+
+    // Exportar MP4 (RF-PRJ-06).
+    let saida = dir.path().join("dublado.mp4");
+    app.exportar(saida.clone(), true).unwrap();
+    assert!(esperar(Duration::from_secs(30), || {
+        eventos.0.lock().unwrap().iter().any(|(e, v)| {
+            e == evento::EXPORTACAO && (v["fase"] == "concluida" || v["fase"] == "erro")
+        })
+    }));
+    assert!(
+        saida.is_file(),
+        "MP4 exportado: {:?}",
+        eventos.0.lock().unwrap().last()
+    );
+
+    // Pacote .dub de ida e volta e biblioteca (RF-PRJ-09 a 11).
+    let pacote = dir.path().join("cena.dub");
+    app.exportar_pacote(&pacote, false).unwrap();
+    let importado = app.importar_pacote(&pacote).unwrap();
+    assert!(importado.projeto.takes.is_empty(), "pacote sem gravações");
+    assert_eq!(importado.projeto.lines.len(), 1);
+    assert_ne!(importado.pasta, aberto.pasta);
+    let bib = app.biblioteca();
+    assert_eq!(bib.len(), 2, "{bib:?}");
+}
+
+#[test]
+fn rf_dub_11_cena_sem_falas_nao_abre_o_estudio() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mp4) = mp4_de_teste(dir.path(), 1) else {
+        return;
+    };
+    let (app, _) = app_de_teste(dir.path());
+    app.importar_mp4(&mp4).unwrap();
+    let r = app.sessoes.iniciar(
+        &app,
+        crate::sessao::Modo::Sozinho,
+        &[crate::dto::JogadorLocal {
+            id: "j1".into(),
+            nome: "J".into(),
+        }],
+    );
+    assert!(r.is_err());
+}
+
+#[test]
+fn rf_edt_10_arquivo_que_nao_e_video_e_recusado_sem_criar_projeto() {
+    let dir = tempfile::tempdir().unwrap();
+    if dubsim_media::Ffmpeg::locate().is_err() {
+        return;
+    }
+    let (app, _) = app_de_teste(dir.path());
+    let falso = dir.path().join("falso.mp4");
+    std::fs::write(&falso, b"nada").unwrap();
+    assert!(app.importar_mp4(&falso).is_err());
+    assert!(app.biblioteca().is_empty());
+}
+
+#[test]
+fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mp4) = mp4_de_teste(dir.path(), 3) else {
+        return;
+    };
+    let (host, _) = app_de_teste(&dir.path().join("host"));
+    preparar_cena(&host, &mp4);
+    host.sessoes
+        .iniciar(
+            &host,
+            crate::sessao::Modo::LanHost,
+            &[crate::dto::JogadorLocal {
+                id: "anfitriao".into(),
+                nome: "Anfitrião".into(),
+            }],
+        )
+        .unwrap();
+    let info = host.sessoes.info_lan().unwrap();
+    assert_eq!(info.codigo.len(), 6);
+
+    let (amigo, _) = app_de_teste(&dir.path().join("amigo"));
+    let view = amigo
+        .sessoes
+        .entrar_lan(&amigo, &format!("127.0.0.1:{}", info.porta), "Amigo")
+        .unwrap();
+    let id_amigo = view
+        .participants
+        .iter()
+        .find(|p| p.name == "Amigo")
+        .unwrap()
+        .id
+        .to_string();
+    assert!(
+        esperar(Duration::from_secs(10), || amigo.projeto_aberto().is_ok()),
+        "a cena chegou ao participante pelo pacote .dub"
+    );
+    assert_eq!(amigo.projeto_aberto().unwrap().projeto.lines.len(), 1);
+
+    amigo
+        .sessoes
+        .comando(
+            &amigo,
+            &id_amigo,
+            Command::ClaimCharacter {
+                character: CharacterId::new("capita"),
+            },
+        )
+        .unwrap();
+    assert!(esperar(Duration::from_secs(5), || {
+        host.sessoes
+            .view()
+            .is_some_and(|v| v.assignments.contains_key(&CharacterId::new("capita")))
+    }));
+    host.sessoes
+        .comando(&host, "anfitriao", Command::StartRecording)
+        .unwrap();
+    assert!(esperar(Duration::from_secs(5), || {
+        amigo
+            .sessoes
+            .view()
+            .is_some_and(|v| v.state == SessionState::Recording)
+    }));
+
+    let voz = falar(amigo.entrada_virtual(&id_amigo).unwrap(), 3_500);
+    amigo.iniciar_gravacao(&id_amigo, "fala-1").unwrap();
+    std::thread::sleep(Duration::from_millis(3_200));
+    let gravado = amigo.parar_gravacao(&id_amigo).unwrap();
+    voz.join().unwrap();
+    assert!(gravado.nota.total <= 100);
+    assert!(
+        esperar(Duration::from_secs(10), || {
+            host.projeto_aberto().is_ok_and(|p| {
+                p.projeto
+                    .takes
+                    .iter()
+                    .any(|t| t.participant.as_str() == id_amigo)
+            })
+        }),
+        "o take do amigo chegou íntegro ao anfitrião"
+    );
+}

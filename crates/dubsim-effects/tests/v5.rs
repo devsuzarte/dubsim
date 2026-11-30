@@ -1,14 +1,18 @@
 //! Testes automáticos da validação V5 (C12/C14). Rodar com `cargo test --release`
 //! para ver os números (`-- --nocapture`).
 
-use dubsim_effects::autotune::{cents_para_freq, nota_mais_proxima, AutotuneParams, Escala, Tonica};
+use dubsim_effects::autotune::{
+    cents_para_freq, nota_mais_proxima, AutotuneParams, Escala, Tonica,
+};
 use dubsim_effects::cadeia::{Cadeia, CadeiaConfig, EfeitoConfig, TipoEfeito};
 use dubsim_effects::compressor::CompressorParams;
 use dubsim_effects::render::{
     diferenca_db, pico_diferenca_dbfs, render_blocos_variaveis, render_em_blocos, render_offline,
 };
 use dubsim_effects::reverb::ReverbParams;
-use dubsim_effects::sinais::{cents_entre, medir_frequencia, senoide, tom_harmonico, voz_sintetica};
+use dubsim_effects::sinais::{
+    cents_entre, medir_frequencia, senoide, tom_harmonico, voz_sintetica,
+};
 use dubsim_effects::yin::{Yin, YinConfig};
 use dubsim_effects::{ganho_para_db, Processador};
 

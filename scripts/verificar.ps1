@@ -21,8 +21,11 @@ function Etapa($nome, [scriptblock]$acao) {
     }
 }
 
+Etapa 'FFmpeg do sidecar (baixa se faltar)' { powershell -ExecutionPolicy Bypass -File (Join-Path $raiz 'scripts\baixar-ffmpeg.ps1') }
+# Os testes de dubsim-media usam o FFmpeg do sidecar.
+$env:DUBSIM_FFMPEG = Join-Path $raiz 'apps\desktop\src-tauri\binaries\ffmpeg-x86_64-pc-windows-msvc.exe'
 Etapa 'Formatação (cargo fmt)' { cargo fmt --all -- --check }
-Etapa 'Lint do núcleo (clippy)' { cargo clippy -p dubsim-domain -p dubsim-session -p dubsim-transport -p dubsim-contract-tests --all-targets -- -D warnings }
+Etapa 'Lint do núcleo (clippy)' { cargo clippy --all-targets -- -D warnings }
 Etapa 'Testes do núcleo' { cargo test }
 
 Set-Location (Join-Path $raiz 'apps\desktop')

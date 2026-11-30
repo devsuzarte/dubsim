@@ -14,16 +14,20 @@
       {
         "label": "main",
         "title": "Simulador de Dublagem",
-        "width": 1024,
-        "height": 640,
-        "minWidth": 640,
-        "minHeight": 360,
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1100,
+        "minHeight": 700,
         "center": true,
         "resizable": true
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
     }
   },
   "bundle": {
@@ -46,6 +50,10 @@
       "nsis": {
         "installMode": "currentUser"
       }
-    }
+    },
+    "externalBin": [
+      "binaries/ffmpeg",
+      "binaries/ffprobe"
+    ]
   }
 }

@@ -213,7 +213,9 @@ pub struct CadeiaPorCanal {
 impl CadeiaPorCanal {
     pub fn nova(cfg: &CadeiaConfig, taxa: f32, canais: usize) -> Self {
         Self {
-            canais: (0..canais.max(1)).map(|_| Cadeia::nova(cfg, taxa)).collect(),
+            canais: (0..canais.max(1))
+                .map(|_| Cadeia::nova(cfg, taxa))
+                .collect(),
             intercalado: Vec::new(),
         }
     }

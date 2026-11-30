@@ -32,6 +32,12 @@ export interface Nucleo {
   abrirProjeto(pasta: string): Promise<ProjetoAberto>;
   salvarProjeto(): Promise<ProjetoAberto>;
   projetosRecentes(): Promise<ProjetoResumo[]>;
+  /** Biblioteca local: todos os projetos na pasta do app (importados, editados, salvos). */
+  biblioteca(): Promise<ProjetoResumo[]>;
+  /** Importa um pacote de cena .dub para a biblioteca e abre o projeto (RF-PRJ-10). */
+  importarPacote(caminhoDub: string): Promise<ProjetoAberto>;
+  /** Gera o pacote .dub do projeto aberto (RF-PRJ-09); sem gravações por padrão. */
+  exportarPacote(destino: string, incluirGravacoes: boolean): Promise<void>;
   aplicarEdicao(edicao: Edicao): Promise<ProjetoAberto>;
   desfazer(): Promise<ProjetoAberto>;
   refazer(): Promise<ProjetoAberto>;
@@ -76,8 +82,9 @@ export interface Nucleo {
 
   // Diálogos do sistema
   escolherArquivoMp4(): Promise<string | null>;
+  escolherArquivoDub(): Promise<string | null>;
   escolherPastaProjeto(): Promise<string | null>;
-  escolherDestino(nomeSugerido: string, extensao: "mp4" | "wav"): Promise<string | null>;
+  escolherDestino(nomeSugerido: string, extensao: "mp4" | "wav" | "dub"): Promise<string | null>;
 
   // Eventos
   aoRelogio(f: (r: Relogio) => void): Promise<Cancelar>;
@@ -95,6 +102,9 @@ export const COMANDOS = {
   abrirProjeto: "projeto_abrir",
   salvarProjeto: "projeto_salvar",
   projetosRecentes: "projeto_recentes",
+  biblioteca: "biblioteca_listar",
+  importarPacote: "pacote_importar",
+  exportarPacote: "pacote_exportar",
   aplicarEdicao: "editor_aplicar",
   desfazer: "editor_desfazer",
   refazer: "editor_refazer",
@@ -140,7 +150,7 @@ function ouvir<T>(evento: string, f: (v: T) => void): Promise<Cancelar> {
 
 /** Implementação real, via Tauri. Os argumentos vão em camelCase (o Tauri converte para snake_case). */
 export function criarNucleoTauri(
-  dialogos: Pick<Nucleo, "escolherArquivoMp4" | "escolherPastaProjeto" | "escolherDestino">,
+  dialogos: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | "escolherPastaProjeto" | "escolherDestino">,
   converterCaminho: (caminhoAbsoluto: string) => string,
 ): Nucleo {
   const c = COMANDOS;
@@ -149,6 +159,9 @@ export function criarNucleoTauri(
     abrirProjeto: (pasta) => invoke(c.abrirProjeto, { pasta }),
     salvarProjeto: () => invoke(c.salvarProjeto),
     projetosRecentes: () => invoke(c.projetosRecentes),
+    biblioteca: () => invoke(c.biblioteca),
+    importarPacote: (caminhoDub) => invoke(c.importarPacote, { caminhoDub }),
+    exportarPacote: (destino, incluirGravacoes) => invoke(c.exportarPacote, { destino, incluirGravacoes }),
     aplicarEdicao: (edicao) => invoke(c.aplicarEdicao, { edicao }),
     desfazer: () => invoke(c.desfazer),
     refazer: () => invoke(c.refazer),

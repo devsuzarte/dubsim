@@ -24,7 +24,10 @@ fn rnf_fx_11_cadeia_por_canal_igual_a_cadeias_mono_independentes() {
     // a saída intercalada está atrasada em `lat` amostras; compara a parte comum
     for i in 0..(n - lat) {
         assert!((inter[(i + lat) * 2] - ref_e[i]).abs() < 1e-6, "esq {i}");
-        assert!((inter[(i + lat) * 2 + 1] - ref_d[i]).abs() < 1e-6, "dir {i}");
+        assert!(
+            (inter[(i + lat) * 2 + 1] - ref_d[i]).abs() < 1e-6,
+            "dir {i}"
+        );
     }
 }
 
@@ -32,10 +35,7 @@ fn rnf_fx_11_cadeia_por_canal_igual_a_cadeias_mono_independentes() {
 fn rf_fx_03_tem_efeito_ativo_ignora_bypass_e_plugin_externo() {
     assert!(!CadeiaConfig::default().tem_efeito_ativo());
     let mut c = CadeiaConfig::default();
-    let mut e = EfeitoConfig::novo(
-        "comp",
-        TipoEfeito::Compressor(CompressorParams::default()),
-    );
+    let mut e = EfeitoConfig::novo("comp", TipoEfeito::Compressor(CompressorParams::default()));
     e.bypass = true;
     c.efeitos.push(e);
     assert!(!c.tem_efeito_ativo());

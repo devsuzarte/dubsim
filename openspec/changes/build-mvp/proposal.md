@@ -8,6 +8,7 @@ O responsável do produto aprovou em 29/11/2026 as telas do MVP (Início, Editor
 
 - Cena criada a partir de MP4 importado, além do pacote de cena (RF-DUB-01 modificado, RF-DUB-11 novo).
 - Editor em camadas: vídeo na camada de cima e camadas de áudio com cortar, dividir, excluir clipe e camada, volume por clipe e por camada, efeitos e personagem por camada (RF-EDT-01 e RF-EDT-09 modificados; RF-EDT-10 a RF-EDT-14 novos). O vídeo continua sem corte.
+- Pacote de cena `.dub` (arquivo único com vídeo, camadas, personagens e falas) para levar cenas entre computadores, e biblioteca local de projetos; tudo local, sem site nem servidor (RF-PRJ-09 a 11, pedido de 30/11/2026).
 - Interface animada com respeito à preferência de movimento reduzido (RNF-EXP-07 novo).
 - Implementação das Fases 1 a 6 do roadmap numa change só, em frentes paralelas, com as fases mantidas como marcos M1 a M4 (`docs/04-mvp-e-roadmap.md`). **[Proposta]**
 
@@ -22,6 +23,7 @@ Fora do escopo: separação automática de voz e fundo por IA, corte de vídeo, 
 - `dubbing-engine`: cena a partir de MP4 importado.
 - `timeline-editor`: editor em camadas com ferramentas de áudio.
 - `hybrid-experience`: animações com movimento reduzido.
+- `project-persistence`: pacote `.dub` e biblioteca local.
 
 ## Impact
 

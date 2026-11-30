@@ -19,6 +19,17 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 dubsim-domain.workspace = true
 dubsim-session.workspace = true
+dubsim-transport.workspace = true
+dubsim-project.workspace = true
+dubsim-effects.workspace = true
+dubsim-audio.workspace = true
+dubsim-media.workspace = true
+dubsim-scoring.workspace = true
+dubsim-net.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+
+[dev-dependencies]
+tempfile = "3"

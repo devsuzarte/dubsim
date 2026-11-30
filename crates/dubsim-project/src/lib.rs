@@ -9,12 +9,14 @@
 //! - [`project`]: `Project::from_import`, `to_script` e `validate`.
 //! - [`mix`]: `Project::mix_plan`, quem toca, quando e com que ganho/efeitos.
 //! - [`persist`]: `save`, `load`, `save_autosave` e `recover`.
+//! - [`pacote`]: pacote de cena `.dub` (exportar e importar, RF-PRJ-09 e 10).
 
 pub mod edit;
 pub mod editor;
 mod ids;
 pub mod mix;
 pub mod model;
+pub mod pacote;
 pub mod persist;
 pub mod project;
 
@@ -22,5 +24,9 @@ pub use edit::Edit;
 pub use editor::{EditError, Editor, UNDO_LIMIT};
 pub use mix::{MixItem, MixPlan, MixPurpose, MUTE_MARGIN_MS};
 pub use model::*;
+pub use pacote::{
+    exportar_pacote, importar_pacote, ler_manifesto, Manifesto, PacoteError, EXTENSAO_PACOTE,
+    VERSAO_PACOTE,
+};
 pub use persist::{load, recover, save, save_autosave, PersistError, AUTOSAVE_FILE, PROJECT_FILE};
 pub use project::{ProjectError, ORIGINAL_LAYER_NAME};

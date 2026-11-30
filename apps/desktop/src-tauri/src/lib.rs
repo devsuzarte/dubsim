@@ -1,152 +1,166 @@
 //! Shell Tauri do Simulador de Dublagem (ADR-0011 §1 e §2).
 //!
-//! Esta crate só liga a interface ao núcleo: recebe comandos do WebView, chama
-//! `dubsim-session` e devolve/emite o `SessionView`. Nenhuma regra de sessão
-//! fica aqui nem no TypeScript; toda partida passa pelo núcleo (CLAUDE.md, regra 3).
+//! Esta crate só liga a interface ao núcleo: cada comando abaixo chama o [`app::App`],
+//! que delega às crates do núcleo. Nenhuma regra de negócio fica aqui nem no
+//! TypeScript (CLAUDE.md, regra 2). Contrato dos comandos e eventos:
+//! `docs/dev/contratos-mvp.md` §4 e `src/servicos/nucleo.ts`.
 
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+pub mod app;
+pub mod dto;
+pub mod lan;
+pub mod sessao;
 
-use dubsim_domain::{ParticipantId, Script, SessionId};
-use dubsim_session::{new_single_player, HostSession, SessionView};
-use tauri::{AppHandle, Emitter, State};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-/// Nome do evento emitido a cada mudança da sessão (espelhado em `src/servicos/nucleo.ts`).
-pub const EVENTO_SESSAO_ATUALIZADA: &str = "sessao_atualizada";
+use app::{App, Emissor, Pastas, Resultado};
+use dto::*;
+use dubsim_project::Edit;
+use dubsim_session::{Command, SessionView};
+use tauri::{AppHandle, Emitter, Manager, State};
 
-/// Identificador e nome do jogador local enquanto não há perfis (Fase 0).
-const JOGADOR_LOCAL_ID: &str = "jogador-1";
-const JOGADOR_LOCAL_NOME: &str = "Jogador 1";
+/// Eventos da interface pelo `AppHandle` do Tauri.
+struct EmissorTauri(AppHandle);
 
-/// Estado do app guardado pelo Tauri: a sessão ativa, se houver.
-#[derive(Default)]
-pub struct EstadoApp {
-    sessao: Mutex<Option<HostSession>>,
-}
-
-impl EstadoApp {
-    /// Cria (ou substitui) a sessão single player com a cena de demonstração e
-    /// devolve a fotografia do núcleo. Separado do comando para ser testável sem WebView.
-    pub fn criar_sessao_single(&self, session_id: SessionId) -> Result<SessionView, String> {
-        let sessao = new_single_player(
-            session_id,
-            Script::demo(),
-            ParticipantId::new(JOGADOR_LOCAL_ID),
-            JOGADOR_LOCAL_NOME,
-        );
-        let view = sessao.view();
-        let mut guarda = self
-            .sessao
-            .lock()
-            .map_err(|_| "estado interno da sessão indisponível".to_string())?;
-        *guarda = Some(sessao);
-        Ok(view)
+impl Emissor for EmissorTauri {
+    fn emitir(&self, evento: &str, payload: serde_json::Value) {
+        let _ = self.0.emit(evento, payload);
     }
-
-    /// Fotografia da sessão ativa, se houver.
-    pub fn view(&self) -> Option<SessionView> {
-        self.sessao
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().map(HostSession::view))
+    fn liberar_pasta(&self, pasta: &Path) {
+        let _ = self.0.asset_protocol_scope().allow_directory(pasta, true);
     }
 }
 
-/// Identificador da sessão gerado pelo shell (o núcleo não usa relógio do sistema).
-fn novo_session_id() -> SessionId {
-    let ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or_default();
-    SessionId::new(format!("single-{ms}"))
+type Estado<'a> = State<'a, Arc<App>>;
+
+/// Roda o trabalho fora da thread principal para a janela não travar.
+async fn em_segundo_plano<T: Send + 'static>(
+    f: impl FnOnce() -> Resultado<T> + Send + 'static,
+) -> Resultado<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("Falha interna: {e}"))?
 }
 
-/// Comando Tauri (tarefa 5.2): cria a sessão single player pelo núcleo (RF-SES-02),
-/// emite `sessao_atualizada` e devolve o `SessionView`.
-#[tauri::command]
-fn criar_sessao_single(
-    app: AppHandle,
-    estado: State<'_, EstadoApp>,
-) -> Result<SessionView, String> {
-    let view = estado.criar_sessao_single(novo_session_id())?;
-    app.emit(EVENTO_SESSAO_ATUALIZADA, &view)
-        .map_err(|e| format!("falha ao avisar a interface: {e}"))?;
-    Ok(view)
+macro_rules! comando {
+    ($nome:ident ( $($arg:ident : $tipo:ty),* ) -> $ret:ty => |$app:ident| $corpo:expr) => {
+        #[tauri::command]
+        async fn $nome(estado: Estado<'_>, $($arg: $tipo),*) -> Resultado<$ret> {
+            let $app = estado.inner().clone();
+            em_segundo_plano(move || $corpo).await
+        }
+    };
 }
+
+// Projeto e editor
+comando!(projeto_importar_mp4(caminho_mp4: String) -> ProjetoAberto => |a| a.importar_mp4(Path::new(&caminho_mp4)));
+comando!(projeto_abrir(pasta: String) -> ProjetoAberto => |a| a.abrir(Path::new(&pasta)));
+comando!(projeto_salvar() -> ProjetoAberto => |a| a.salvar());
+comando!(projeto_recentes() -> Vec<ProjetoResumo> => |a| Ok(a.recentes()));
+comando!(biblioteca_listar() -> Vec<ProjetoResumo> => |a| Ok(a.biblioteca()));
+comando!(pacote_importar(caminho_dub: String) -> ProjetoAberto => |a| a.importar_pacote(Path::new(&caminho_dub)));
+comando!(pacote_exportar(destino: String, incluir_gravacoes: bool) -> () => |a| a.exportar_pacote(Path::new(&destino), incluir_gravacoes));
+comando!(editor_aplicar(edicao: Edit) -> ProjetoAberto => |a| a.aplicar(edicao));
+comando!(editor_desfazer() -> ProjetoAberto => |a| a.desfazer());
+comando!(editor_refazer() -> ProjetoAberto => |a| a.refazer());
+comando!(midia_forma_de_onda(fonte: String, pontos: usize) -> Vec<f32> => |a| a.forma_de_onda(&fonte, pontos));
+
+// Reprodução
+comando!(reproducao_tocar(de_ms: u64, ate_ms: Option<u64>) -> () => |a| a.tocar(de_ms, ate_ms));
+comando!(reproducao_pausar() -> () => |a| a.pausar());
+comando!(reproducao_posicionar(ms: u64) -> () => |a| a.posicionar(ms));
+comando!(estudio_ouvir_original(fala: String) -> () => |a| a.ouvir_original(&fala));
+comando!(estudio_ouvir_take(take: String) -> () => |a| a.ouvir_take(&take));
+
+// Dispositivos
+comando!(dispositivos_listar() -> Dispositivos => |a| a.dispositivos());
+comando!(dispositivo_escolher_entrada(participante: String, entrada_id: String) -> () => |a| a.escolher_entrada(&participante, &entrada_id));
+comando!(dispositivo_escolher_saida(saida_id: String) -> () => |a| a.escolher_saida(&saida_id));
+
+// Sessão
+comando!(sessao_iniciar(modo: String, jogadores: Vec<JogadorLocal>) -> SessionView => |a| {
+    let modo = sessao::Modo::de_texto(&modo)?;
+    a.sessoes.iniciar(&a, modo, &jogadores)
+});
+comando!(sessao_lan_entrar(codigo_ou_endereco: String, nome: String) -> SessionView => |a| a.sessoes.entrar_lan(&a, &codigo_ou_endereco, &nome));
+comando!(sessao_lan_info() -> Option<InfoSalaLan> => |a| Ok(a.sessoes.info_lan()));
+comando!(sessao_comando(participante: String, comando: Command) -> SessionView => |a| a.sessoes.comando(&a, &participante, comando));
+
+// Gravação e resultado
+comando!(gravacao_iniciar(participante: String, fala: String) -> () => |a| a.iniciar_gravacao(&participante, &fala));
+comando!(gravacao_parar(participante: String) -> TakeGravado => |a| a.parar_gravacao(&participante));
+comando!(cena_resultado() -> ResultadoCena => |a| a.resultado_cena());
+
+// Exportação
+comando!(exportar_mp4(destino: String) -> () => |a| a.exportar(PathBuf::from(destino), true));
+comando!(exportar_wav(destino: String) -> () => |a| a.exportar(PathBuf::from(destino), false));
+comando!(exportar_cancelar() -> () => |a| { a.cancelar_exportacao(); Ok(()) });
+
+// Perfis
+comando!(perfil_atual() -> dubsim_scoring::Profile => |a| a.perfil_atual());
+comando!(perfis_listar() -> Vec<dubsim_scoring::Profile> => |a| a.perfis());
+comando!(perfil_criar(nome: String) -> dubsim_scoring::Profile => |a| a.criar_perfil(&nome));
+comando!(perfil_escolher(id: String) -> dubsim_scoring::Profile => |a| a.escolher_perfil(&id));
 
 /// Ponto de entrada do app desktop.
 pub fn run() {
     tauri::Builder::default()
-        .manage(EstadoApp::default())
-        .invoke_handler(tauri::generate_handler![criar_sessao_single])
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let caminhos = app.path();
+            let documentos = caminhos
+                .document_dir()
+                .or_else(|_| caminhos.home_dir())
+                .unwrap_or_else(|_| PathBuf::from("."));
+            let dados = caminhos
+                .app_data_dir()
+                .unwrap_or_else(|_| documentos.join(".dubsim"));
+            let pastas = Pastas {
+                projetos: documentos.join("Simulador de Dublagem"),
+                dados,
+            };
+            let nucleo = App::new(Arc::new(EmissorTauri(app.handle().clone())), pastas);
+            app.manage(nucleo);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            projeto_importar_mp4,
+            projeto_abrir,
+            projeto_salvar,
+            projeto_recentes,
+            biblioteca_listar,
+            pacote_importar,
+            pacote_exportar,
+            editor_aplicar,
+            editor_desfazer,
+            editor_refazer,
+            midia_forma_de_onda,
+            reproducao_tocar,
+            reproducao_pausar,
+            reproducao_posicionar,
+            estudio_ouvir_original,
+            estudio_ouvir_take,
+            dispositivos_listar,
+            dispositivo_escolher_entrada,
+            dispositivo_escolher_saida,
+            sessao_iniciar,
+            sessao_lan_entrar,
+            sessao_lan_info,
+            sessao_comando,
+            gravacao_iniciar,
+            gravacao_parar,
+            cena_resultado,
+            exportar_mp4,
+            exportar_wav,
+            exportar_cancelar,
+            perfil_atual,
+            perfis_listar,
+            perfil_criar,
+            perfil_escolher,
+        ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Simulador de Dublagem");
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rf_ses_02_criar_sessao_single_comeca_em_lobby_com_um_participante_host() {
-        let estado = EstadoApp::default();
-        let view = estado
-            .criar_sessao_single(SessionId::new("single-teste"))
-            .expect("sessão criada");
-
-        assert_eq!(view.session_id.as_str(), "single-teste");
-        assert_eq!(view.scene, Script::demo().scene);
-        assert_eq!(view.participants.len(), 1);
-        assert_eq!(view.participants[0].id.as_str(), JOGADOR_LOCAL_ID);
-        assert_eq!(view.host.as_str(), JOGADOR_LOCAL_ID);
-        assert_eq!(estado.view(), Some(view));
-    }
-
-    #[test]
-    fn rf_ses_02_session_view_serializa_estado_lobby_em_snake_case() {
-        let estado = EstadoApp::default();
-        let view = estado
-            .criar_sessao_single(SessionId::new("single-teste"))
-            .expect("sessão criada");
-        let json = serde_json::to_value(&view).expect("serializável");
-        assert_eq!(json["state"], "lobby");
-        assert_eq!(json["scene"], "demo-ponte");
-    }
-
-    /// Os campos do espelho TypeScript (`src/tipos/sessao.ts`) precisam existir no JSON
-    /// do Rust. Campos novos no Rust são permitidos; renomear quebra este teste.
-    #[test]
-    fn contrato_session_view_campos_do_espelho_ts() {
-        const CAMPOS_TS: [&str; 7] = [
-            "session_id",
-            "protocol_version",
-            "scene",
-            "state",
-            "host",
-            "participants",
-            "assignments",
-        ];
-        let estado = EstadoApp::default();
-        let view = estado
-            .criar_sessao_single(SessionId::new("single-teste"))
-            .expect("sessão criada");
-        let json = serde_json::to_value(&view).expect("serializável");
-        let objeto = json.as_object().expect("SessionView é objeto JSON");
-        for campo in CAMPOS_TS {
-            assert!(
-                objeto.contains_key(campo),
-                "campo `{campo}` ausente no SessionView"
-            );
-        }
-        let participante = json["participants"][0].as_object().expect("participante");
-        assert!(participante.contains_key("id") && participante.contains_key("name"));
-
-        let ts = include_str!("../../src/tipos/sessao.ts");
-        for campo in CAMPOS_TS {
-            assert!(
-                ts.contains(&format!("{campo}:")),
-                "campo `{campo}` ausente em sessao.ts"
-            );
-        }
-    }
-}
+mod tests;

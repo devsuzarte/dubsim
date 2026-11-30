@@ -9,7 +9,7 @@ O texto normativo de cada requisito, com seus cenários de aceitação, está **
 - **Fase**: fase do roadmap (`04-mvp-e-roadmap.md`). "Contínuo" = vale a partir da Fase 1 e é verificado em todas; o fechamento é na Fase 6.
 - **Status da revisão**: preenchido na tarefa 1.1 (aprovado ou ajuste pedido).
 
-Total: 111 requisitos (96 RF, 15 RNF) em 11 capacidades (104 na base de 28/11/2026 + 7 da change `build-mvp` de 29/11/2026: RF-DUB-11, RF-EDT-10 a 14, RNF-EXP-07). Os IDs RF-FX-06, RNF-FX-07 e RF-FX-08 estão reservados para os plugins de terceiros (pós-MVP, `08-backlog-pos-mvp.md`).
+Total: 114 requisitos (99 RF, 15 RNF) em 11 capacidades (104 na base de 28/11/2026 + 10 da change `build-mvp`: RF-DUB-11, RF-EDT-10 a 14, RNF-EXP-07 em 29/11; RF-PRJ-09 a 11 em 30/11/2026). Os IDs RF-FX-06, RNF-FX-07 e RF-FX-08 estão reservados para os plugins de terceiros (pós-MVP, `08-backlog-pos-mvp.md`).
 
 ## hybrid-experience
 
@@ -101,6 +101,9 @@ Total: 111 requisitos (96 RF, 15 RNF) em 11 capacidades (104 na base de 28/11/20
 | RF-PRJ-06 | Exportar vídeo | Aprovado; MP4: Proposta | 3 | |
 | RF-PRJ-07 | Exportar áudio | Proposta | 3 | |
 | RF-PRJ-08 | Verificação de espaço em disco | Proposta | 3 | |
+| RF-PRJ-09 | Exportar pacote de cena .dub | Aprovado (30/11) | 3 | |
+| RF-PRJ-10 | Importar pacote de cena .dub | Aprovado (30/11) | 3 | |
+| RF-PRJ-11 | Biblioteca local de cenas | Aprovado (30/11) | 3 | |
 
 ## scoring-progression
 

@@ -2,7 +2,7 @@
 
 - [x] 1.1 Escrever `docs/dev/contratos-mvp.md`, os tipos `model.rs` e `edit.rs` de `dubsim-project`, os espelhos `tipos/projeto.ts` e `tipos/estudio.ts` e a interface `Nucleo`; verificar com `cargo build` e `openspec validate --all --strict`
 - [x] 1.2 Promover a V5 a `crates/dubsim-effects`; verificar com os 15 testes passando no workspace
-- [ ] 1.3 Atualizar `docs/01-requisitos.md` (RF-DUB-11, RF-EDT-10 a 14, RNF-EXP-07), `docs/03-design-interface.md` (telas aprovadas e animações) e `docs/04-mvp-e-roadmap.md` (change única); verificar com a matriz sem IDs faltando
+- [x] 1.3 Atualizar `docs/01-requisitos.md` (RF-DUB-11, RF-EDT-10 a 14, RNF-EXP-07), `docs/03-design-interface.md` (telas aprovadas e animações) e `docs/04-mvp-e-roadmap.md` (change única); verificar com a matriz sem IDs faltando
 
 ## 2. Projeto e editor (Frente P)
 
