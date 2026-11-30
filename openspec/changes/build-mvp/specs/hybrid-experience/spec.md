@@ -27,7 +27,7 @@ O sistema SHALL conduzir o usuário pela sequência escolher cena, escolher form
 - **THEN** a barra de ações destaca "Concluir"
 
 ### Requirement: RF-EXP-03 Editor integrado ao fluxo de dublagem
-O editor SHALL ser aberto pela ação "Editar cena" do Início ou ao importar um MP4, e o seu fluxo SHALL terminar em "Salvar edição". O Estúdio MUST NOT oferecer ferramentas de edição, efeitos de voz nem exportação; quem dubla só grava, ouve e navega entre falas. A exportação (pacote .dub, MP4, WAV) SHALL ficar num ícone do editor que abre um popup, e o MP4 final também na tela de Resultados.
+O editor SHALL ser aberto pela ação "Editar cena" do Início ou ao importar um MP4, e o seu fluxo SHALL terminar em "Salvar edição". O Estúdio MUST NOT oferecer ferramentas de edição, efeitos de voz nem exportação; quem dubla só grava, ouve e navega entre falas. A exportação (pacote .dub, MP4, WAV) SHALL ficar num ícone do editor que abre um popup. A tela de Resultados SHALL oferecer só "Salvar vídeo" (o MP4 final, sem a parte de edição), sem pacote .dub e sem voltar ao editor.
 
 #### Scenario: Estúdio sem edição
 - **WHEN** o jogador está no Estúdio
@@ -70,7 +70,7 @@ As animações de interface SHALL durar no máximo 600 ms por transição, MUST 
 - **THEN** o clique é atendido sem esperar o fim da animação
 
 ### Requirement: RF-EXP-07 Dublar com amigos
-"Dublar com amigos" SHALL abrir uma única sala que aceita, ao mesmo tempo, jogadores no mesmo PC (adicionados pelo anfitrião, cada um com seu microfone) e amigos na rede local (entrando pelo código da sala). Os personagens MUST ser escolhidos antes de começar; depois disso cada jogador SHALL dublar só as falas dos seus personagens, todos ao mesmo tempo, e o resultado SHALL ser montado quando todos concluírem.
+"Dublar com amigos" SHALL abrir uma única sala que aceita, ao mesmo tempo, jogadores no mesmo PC (adicionados pelo anfitrião, cada um com seu microfone) e amigos na rede local (entrando pelo código da sala). Os personagens MUST ser escolhidos antes de começar; depois disso cada jogador SHALL dublar só as falas dos seus personagens, todos ao mesmo tempo, e a estreia SHALL começar quando todos concluírem (RF-EXP-08).
 
 #### Scenario: Sala mista
 - **WHEN** o anfitrião adiciona "Jogador 2" neste PC e um amigo entra pela rede com o código
@@ -78,7 +78,7 @@ As animações de interface SHALL durar no máximo 600 ms por transição, MUST 
 
 #### Scenario: Resultado quando todos terminam
 - **WHEN** dois jogadores concluem e o terceiro ainda grava
-- **THEN** quem concluiu vê uma espera e a tela de Resultados só abre quando o terceiro concluir
+- **THEN** quem concluiu vê uma espera e a estreia só começa quando o terceiro concluir
 
 ### Requirement: RNF-EXP-08 Vídeo fluido no editor e no estúdio
 A reprodução do vídeo SHALL acompanhar o relógio do áudio sem saltos visíveis: correções de até 250 ms MUST ser feitas ajustando a velocidade de reprodução (entre 0,96x e 1,04x), e só desvios maiores podem reposicionar o vídeo. O cursor de tempo SHALL ser desenhado a cada quadro de tela a partir do relógio interpolado, sem re-renderizar a tela inteira.
@@ -90,3 +90,14 @@ A reprodução do vídeo SHALL acompanhar o relógio do áudio sem saltos visív
 #### Scenario: Cursor sincronizado
 - **WHEN** a fala está tocando no Estúdio
 - **THEN** o cursor branco da faixa da fala está na mesma posição de tempo que o áudio ouvido, com erro de no máximo um quadro de tela
+
+### Requirement: RF-EXP-08 Estreia antes da nota
+Quando todos concluírem (ou o jogador sozinho acionar "Concluir"), o sistema SHALL mostrar a cena dublada em destaque e tocá-la do início para todos ao mesmo tempo, com botão para maximizar o vídeo e para rever (rever também toca para todos). O botão "Ver resultado" SHALL ser liberado depois que a cena tocar uma vez; a nota SHALL aparecer quando todos os jogadores clicarem nele. Na tela da nota, o vídeo continua disponível para rever e maximizar.
+
+#### Scenario: Estreia sozinho
+- **WHEN** o jogador sozinho aciona "Concluir"
+- **THEN** a cena dublada começa a tocar sozinha e a nota ainda não aparece
+
+#### Scenario: Ver resultado com amigos
+- **WHEN** a cena terminou de tocar e um de dois jogadores clica em "Ver resultado"
+- **THEN** ele vê "Esperando os outros…" e a nota aparece para os dois quando o segundo clicar

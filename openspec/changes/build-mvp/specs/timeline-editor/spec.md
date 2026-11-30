@@ -84,3 +84,14 @@ As ferramentas do editor (selecionar V, cortar C, dividir S, excluir Del, volume
 #### Scenario: Propriedades do clipe
 - **WHEN** o usuário dá duplo clique num clipe ou usa as ferramentas Volume ou Efeito
 - **THEN** abre um popup com volume do clipe e da camada, efeitos e marcação de fala, fechado por Esc ou pelo X
+
+### Requirement: RF-EDT-17 Recuperar parte do corte pela borda
+Depois de dividir e excluir um trecho, o usuário SHALL poder arrastar a borda esquerda ou direita de um clipe de áudio para fora, recuperando o áudio original que tinha sido cortado (aparo não destrutivo, como no Audacity). O arraste MUST parar no começo ou no fim do arquivo de origem, no clipe vizinho da mesma camada e nos limites da cena, mostrando a onda do trecho recuperado durante o arraste.
+
+#### Scenario: Recuperar um segundo
+- **WHEN** o usuário corta o trecho de 12 s a 15 s e arrasta a borda direita do primeiro pedaço 1 s para a direita
+- **THEN** o primeiro pedaço passa a tocar o áudio original até 13 s
+
+#### Scenario: Vizinho no caminho
+- **WHEN** o usuário arrasta a borda até encostar no clipe seguinte
+- **THEN** a borda para no início do clipe seguinte, sem sobrepor

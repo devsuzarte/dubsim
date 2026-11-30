@@ -137,6 +137,8 @@ impl Sessoes {
         }
         let script = projeto.to_script();
         let j0 = jogadores.first().ok_or("Informe ao menos um jogador.")?;
+        // cada rodada começa do zero: as gravações da rodada anterior são descartadas
+        app.nova_rodada()?;
         let id0 = ParticipantId::new(&j0.id);
         self.encerrar_anterior();
         let ativa = match modo {
@@ -234,7 +236,15 @@ impl Sessoes {
         {
             let mut g = trava(&self.ativa);
             match g.as_mut().ok_or("Nenhuma sessão ativa.")? {
-                Ativa::Local { host, .. } => comando_no_host(host, &de, cmd)?,
+                Ativa::Local { host, .. } => {
+                    comando_no_host(host, &de, cmd)?;
+                    // estreia: ao entrar na revisão a cena montada toca sozinha (RF-EXP-08)
+                    let v = host.view();
+                    if v.state == SessionState::Review && v.premiere_plays == 0 {
+                        let id = host.host().clone();
+                        let _ = host.handle(&id, Command::PlayPremiere);
+                    }
+                }
                 Ativa::Host(h) => h.comando_local(&de, cmd)?,
                 Ativa::Cliente(c) => c.enviar(cmd)?,
             }

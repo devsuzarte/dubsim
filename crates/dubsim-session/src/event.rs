@@ -111,6 +111,14 @@ pub enum Event {
     SessionConsolidated {
         report: ConsolidationReport,
     },
+    /// Alguém tocou a estreia para todos; a interface toca a cena do início.
+    PremierePlayed {
+        participant: ParticipantId,
+    },
+    /// O participante pediu para ver a nota.
+    ParticipantReadyForResults {
+        participant: ParticipantId,
+    },
 }
 
 impl Event {
@@ -128,6 +136,8 @@ impl Event {
             Event::TakeDelivered { .. } => "take_delivered",
             Event::ParticipantFinished { .. } => "participant_finished",
             Event::SessionConsolidated { .. } => "session_consolidated",
+            Event::PremierePlayed { .. } => "premiere_played",
+            Event::ParticipantReadyForResults { .. } => "participant_ready_for_results",
         }
     }
 }

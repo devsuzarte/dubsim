@@ -17,6 +17,8 @@ export const cmd = {
   terminei: (): ComandoSessao => ({ type: "finish_recording" }),
   encerrarGravacao: (): ComandoSessao => ({ type: "end_recording" }),
   concluirRevisao: (): ComandoSessao => ({ type: "conclude_review" }),
+  tocarEstreia: (): ComandoSessao => ({ type: "play_premiere" }),
+  verResultado: (): ComandoSessao => ({ type: "ready_for_results" }),
 };
 
 const excluidos = new Map<string, Set<string>>();
@@ -97,21 +99,6 @@ export async function pegarPersonagem(
   return nucleo.comandoSessao(participante, cmd.pegar(personagem));
 }
 
-/**
- * Conclui a cena: o host encerra a gravação e conclui a revisão; um convidado da LAN só avisa
- * que terminou. Devolve a sessão como ficou.
- */
-export async function concluirCena(nucleo: Nucleo, s: SessionView, locais: JogadorLocal[]): Promise<SessionView> {
-  const souHost = locais.some((j) => j.id === s.host);
-  let atual = s;
-  if (!souHost) {
-    if (atual.state === "recording") atual = await nucleo.comandoSessao(locais[0]!.id, cmd.terminei());
-    return atual;
-  }
-  if (atual.state === "recording") atual = await nucleo.comandoSessao(atual.host, cmd.encerrarGravacao());
-  if (atual.state === "review") atual = await nucleo.comandoSessao(atual.host, cmd.concluirRevisao());
-  return atual;
-}
 
 /** Identifica este PC entre os participantes após entrar numa sala LAN. */
 export function participanteLocalLan(s: SessionView, perfil: Perfil | null, nome: string): JogadorLocal | null {

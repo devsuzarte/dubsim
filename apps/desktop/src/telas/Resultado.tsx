@@ -1,10 +1,14 @@
-// Tela 5 · Resultado (design Resultado.dc.html): nota da cena, fala por fala, XP, desafios,
-// exportar MP4, pacote .dub e próximos passos.
-// Núcleo: resultadoCena, perfilAtual, exportarMp4 (+ aoExportacao), cancelarExportacao,
-// exportarPacote, salvarProjeto, tocar, iniciarSessao (refazer no modo sozinho).
+// Tela 5 · Estreia e nota da cena (revisão de 30/11/2026).
+// 1) Estreia: quando todos concluem (ou o jogador sozinho clica em Concluir) a sessão entra em
+//    revisão e a cena dublada toca para todos ao mesmo tempo (comando play_premiere; cada
+//    aumento de `premiere_plays` toca do início). Dá para maximizar e rever.
+// 2) Nota: depois da primeira exibição, cada jogador clica em "Ver resultado"
+//    (ready_for_results); a nota aparece quando todos clicarem (estado results).
+// Salvar = só o vídeo final (MP4). Sem pacote .dub e sem voltar ao editor aqui.
 import { useEffect, useRef, useState } from "react";
 import { useAcao, useApp, useEventoNucleo } from "../estado/contexto";
-import { jogadoresDoModo } from "../estado/sessao";
+import { cmd, jogadoresDoModo, prepararSozinho } from "../estado/sessao";
+import { useQuadroDoRelogio } from "../estado/relogio";
 import { animarNumero, destacar, useEntradaEscalonada } from "../animacao/ganchos";
 import { Aviso, BotaoVoltar } from "../componentes/Basicos";
 import { Icone } from "../componentes/Icone";
@@ -21,27 +25,52 @@ const COMPONENTES: { chave: string; nome: string; dica: string }[] = [
 const FASES: Record<string, string> = {
   mixando: "Mixando as vozes",
   codificando: "Codificando o vídeo",
-  concluida: "Vídeo exportado",
-  cancelada: "Exportação cancelada",
-  erro: "A exportação falhou",
+  concluida: "Vídeo salvo",
+  cancelada: "Cancelado",
+  erro: "Não foi possível salvar o vídeo",
 };
 
 export function Resultado() {
   const app = useApp();
-  const { nucleo, navegar, projeto, modo, perfil, recarregarPerfil, definirSessao, definirModo, anunciar } = app;
+  const { nucleo, navegar, projeto, sessao, modo, locais, perfil, recarregarPerfil, definirSessao, definirModo, anunciar } = app;
   const { rodar, erro, setErro, ocupado } = useAcao();
   const [r, setR] = useState<ResultadoCena | null>(null);
   const [exportacao, setExportacao] = useState<ProgressoExportacao | null>(null);
-  const [incluirGravacoes, setIncluirGravacoes] = useState(false);
-  const [pacoteSalvo, setPacoteSalvo] = useState<string | null>(null);
+  const [tocando, setTocando] = useState(false);
+  const [assistiu, setAssistiu] = useState(false);
+  const [maximizado, setMaximizado] = useState(false);
   const raiz = useRef<HTMLDivElement | null>(null);
+  const palco = useRef<HTMLDivElement | null>(null);
   const notaRef = useRef<HTMLSpanElement | null>(null);
   const pontosRef = useRef<HTMLSpanElement | null>(null);
   const xpRef = useRef<HTMLSpanElement | null>(null);
+  const exibicoesVistas = useRef(0);
+  const estavaTocando = useRef(false);
 
-  useEntradaEscalonada(raiz, ".js-entrada", [r !== null]);
+  const fase: "estreia" | "nota" = sessao?.state === "review" ? "estreia" : "nota";
+  const p = projeto?.projeto;
 
+  useEntradaEscalonada(raiz, ".js-entrada", [fase, r !== null]);
+
+  // Estreia para todos: cada aumento do contador toca a cena do início, em todos os PCs.
+  const exibicoes = sessao?.premiere_plays ?? 0;
   useEffect(() => {
+    if (exibicoes > exibicoesVistas.current) {
+      exibicoesVistas.current = exibicoes;
+      void rodar(() => nucleo.tocar(0, null));
+    }
+  }, [exibicoes, nucleo, rodar]);
+
+  // "Ver resultado" libera depois que a cena tocou uma vez até parar.
+  useQuadroDoRelogio(nucleo, (_ms, t) => {
+    if (estavaTocando.current && !t) setAssistiu(true);
+    estavaTocando.current = t;
+    setTocando((v) => (v === t ? v : t));
+  });
+
+  // A nota só é calculada (e o XP registrado) na fase da nota.
+  useEffect(() => {
+    if (fase !== "nota" || r) return;
     let vivo = true;
     void rodar(() => nucleo.resultadoCena()).then((res) => {
       if (!vivo || !res) return;
@@ -53,7 +82,7 @@ export function Resultado() {
       vivo = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nucleo]);
+  }, [fase, nucleo]);
 
   useEffect(() => {
     if (!r) return;
@@ -64,13 +93,70 @@ export function Resultado() {
 
   useEventoNucleo<ProgressoExportacao>((n, f) => n.aoExportacao(f), setExportacao);
 
-  const p = projeto?.projeto;
+  // maximizar: tela cheia de verdade quando o sistema deixa; senão, ocupa a janela
+  useEffect(() => {
+    const sair = () => {
+      if (!document.fullscreenElement) setMaximizado(false);
+    };
+    document.addEventListener("fullscreenchange", sair);
+    return () => document.removeEventListener("fullscreenchange", sair);
+  }, []);
+  useEffect(() => {
+    if (!maximizado) return;
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMaximizado(false);
+    };
+    window.addEventListener("keydown", tecla);
+    return () => window.removeEventListener("keydown", tecla);
+  }, [maximizado]);
+
+  function alternarMaximizado() {
+    if (maximizado) {
+      if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => undefined);
+      setMaximizado(false);
+      return;
+    }
+    setMaximizado(true);
+    void palco.current?.requestFullscreen?.().catch(() => undefined);
+  }
+
   const exportando = exportacao?.fase === "mixando" || exportacao?.fase === "codificando";
   const nomePersonagem = (id: string) => p?.characters.find((c) => c.id === id)?.name ?? id;
-  const nomeParticipante = (id: string | null) =>
-    id ? app.sessao?.participants.find((x) => x.id === id)?.name ?? id : "Sem take";
+  const nomeParticipante = (id: string | null) => (id ? sessao?.participants.find((x) => x.id === id)?.name ?? id : "Sem take");
+  const participantes = sessao?.participants.length ?? 1;
+  const prontos = sessao?.ready_for_results.length ?? 0;
+  const meusNaSessao = locais.filter((j) => sessao?.participants.some((x) => x.id === j.id));
+  const jaPedi = meusNaSessao.length > 0 && meusNaSessao.every((j) => sessao?.ready_for_results.includes(j.id));
+  const comAmigos = participantes > 1;
 
-  async function exportarMp4() {
+  function rever() {
+    if (tocando) {
+      void rodar(() => nucleo.pausar());
+      return;
+    }
+    // revisão em grupo: toca para todos; sem sessão, só aqui
+    const quem = meusNaSessao[0];
+    if (sessao && quem && (sessao.state === "review" || sessao.state === "results")) {
+      void rodar(() => nucleo.comandoSessao(quem.id, cmd.tocarEstreia())).then((s) => s && definirSessao(s));
+    } else {
+      void rodar(() => nucleo.tocar(0, null));
+    }
+  }
+
+  async function verResultado() {
+    if (!sessao) return;
+    let s = sessao;
+    for (const j of meusNaSessao) {
+      if (s.state !== "review" || s.ready_for_results.includes(j.id)) continue;
+      const nova = await rodar(() => nucleo.comandoSessao(j.id, cmd.verResultado()));
+      if (!nova) return;
+      s = nova;
+    }
+    if (tocando) void nucleo.pausar().catch(() => undefined);
+    definirSessao(s);
+  }
+
+  async function salvarVideo() {
     if (exportando) {
       await rodar(() => nucleo.cancelarExportacao());
       return;
@@ -81,30 +167,63 @@ export function Resultado() {
     await rodar(() => nucleo.exportarMp4(destino));
   }
 
-  async function exportarPacote() {
-    const destino = await rodar(() => nucleo.escolherDestino(p?.name ?? "cena", "dub"));
-    if (!destino) return;
-    const ok = await rodar(async () => {
-      await nucleo.exportarPacote(destino, incluirGravacoes);
-      return true;
-    });
-    if (ok) {
-      setPacoteSalvo(destino);
-      anunciar({ titulo: "Pacote .dub criado", detalhe: "Mande para os amigos dublarem", tom: "laranja" });
-    }
-  }
-
-  async function refazer(fala: string) {
-    if (modo === "sozinho" || modo === null) {
-      const jogadores = jogadoresDoModo("sozinho", perfil);
-      const s = await rodar(() => nucleo.iniciarSessao("sozinho", jogadores));
-      if (!s) return;
-      definirSessao(s);
-      definirModo("sozinho", jogadores);
-      navegar({ nome: "estudio", fala });
+  async function dublarDeNovo() {
+    if (!p) return;
+    if (comAmigos || modo === "lan_host") {
+      navegar({ nome: "sala", aba: "amigos" });
       return;
     }
-    navegar({ nome: "sala", aba: "amigos" });
+    // nova rodada: começa do zero (o núcleo descarta as gravações anteriores)
+    const jogadores = jogadoresDoModo("sozinho", perfil);
+    const s = await rodar(async () => prepararSozinho(nucleo, await nucleo.iniciarSessao("sozinho", jogadores), p, jogadores[0]!.id));
+    if (!s) return;
+    definirSessao(s);
+    definirModo("sozinho", jogadores);
+    navegar({ nome: "estudio" });
+  }
+
+  const video = projeto && (
+    <div ref={palco} className={`estreia__palco${maximizado ? " estreia__palco--max" : ""}`}>
+      <PreviaVideo projeto={projeto} rotuloVazio="CENA DUBLADA" className={maximizado ? "video--max" : "video--resultado"} />
+      <div className="estreia__controles">
+        <button type="button" className="icone-botao icone-botao--play" aria-label={tocando ? "Pausar" : comAmigos ? "Assistir de novo para todos" : "Assistir de novo"} title={tocando ? "Pausar" : comAmigos ? "Assistir de novo (toca para todos)" : "Assistir de novo"} onClick={rever}>
+          <Icone nome={tocando ? "pausar" : "tocar"} />
+        </button>
+        <span className="topo__espaco" />
+        <button type="button" className="icone-botao" aria-label={maximizado ? "Sair da tela cheia" : "Maximizar vídeo"} title={maximizado ? "Sair da tela cheia (Esc)" : "Maximizar"} onClick={alternarMaximizado}>
+          <Icone nome={maximizado ? "minimizar" : "maximizar"} />
+        </button>
+      </div>
+    </div>
+  );
+
+  if (fase === "estreia") {
+    return (
+      <div className="tela tela--estreia" ref={raiz}>
+        <header className="topo">
+          <span className="topo__titulo">{p ? `${p.name} · Estreia` : "Estreia"}</span>
+          <span className="topo__espaco" />
+        </header>
+        <main className="estreia">
+          <div className="estreia__video js-entrada">{video}</div>
+          <div className="estreia__rodape js-entrada">
+            <p className="texto-suave" aria-live="polite">
+              {!assistiu
+                ? comAmigos
+                  ? "A dublagem de vocês está passando para todos."
+                  : "Sua dublagem está passando."
+                : comAmigos
+                  ? `${prontos} de ${participantes} querem ver a nota. Dá para rever antes.`
+                  : "Reveja quantas vezes quiser antes de ver a nota."}
+            </p>
+            <button type="button" className="botao botao--laranja botao--grande" onClick={() => void verResultado()} disabled={!assistiu || jaPedi || ocupado}>
+              {jaPedi ? "Esperando os outros…" : "Ver resultado"}
+            </button>
+          </div>
+          <Aviso texto={erro} aoFechar={() => setErro(null)} />
+        </main>
+      </div>
+    );
   }
 
   return (
@@ -123,12 +242,7 @@ export function Resultado() {
               <div className="placar js-entrada">
                 <div className="placar__nota">
                   <span className="sobretitulo sobretitulo--suave">NOTA DA CENA</span>
-                  <span
-                    ref={notaRef}
-                    className="placar__classificacao"
-                    style={{ color: corDaClassificacao(r.classificacao) }}
-                    aria-label={`Classificação ${r.classificacao}`}
-                  >
+                  <span ref={notaRef} className="placar__classificacao" style={{ color: corDaClassificacao(r.classificacao) }} aria-label={`Classificação ${r.classificacao}`}>
                     {r.classificacao}
                   </span>
                 </div>
@@ -179,9 +293,6 @@ export function Resultado() {
                         {f.nota?.hint ? ` · ${f.nota.hint}` : ""}
                       </span>
                       <span className="falas-resultado__nota">{f.nota ? f.nota.total : "—"}</span>
-                      <button type="button" className="link" onClick={() => void refazer(f.fala)}>
-                        Refazer fala
-                      </button>
                     </li>
                   ))}
                 </ul>
@@ -209,20 +320,10 @@ export function Resultado() {
         </section>
 
         <aside className="resultado__lateral">
-          {projeto && (
-            <PreviaVideo projeto={projeto} rotuloVazio="CENA DUBLADA" className="video--resultado">
-              <button
-                type="button"
-                className="botao-redondo botao-redondo--claro botao-redondo--grande video__tocar"
-                aria-label="Assistir à cena dublada"
-                onClick={() => void rodar(() => nucleo.tocar(0))}
-              >
-                <Icone nome="tocar" tamanho={20} />
-              </button>
-            </PreviaVideo>
-          )}
-          <button type="button" className="botao botao--laranja botao--grande" onClick={exportarMp4} disabled={!p?.video}>
-            {exportando ? "Cancelar exportação" : "Exportar MP4 para o PC"}
+          {video}
+          <button type="button" className="botao botao--laranja botao--grande" onClick={salvarVideo} disabled={!p?.video}>
+            <Icone nome={exportando ? "fechar" : "salvar"} tamanho={18} />
+            {exportando ? "Cancelar" : "Salvar vídeo"}
           </button>
           {exportacao && (
             <div className="painel progresso-exportacao" role="status" aria-live="polite">
@@ -237,28 +338,9 @@ export function Resultado() {
               {exportacao.mensagem && <span className="texto-erro texto-mini">{exportacao.mensagem}</span>}
             </div>
           )}
-          <div className="painel pacote">
-            <span className="negrito">Pacote .dub</span>
-            <span className="texto-suave texto-pequeno">
-              Um arquivo só com o vídeo, as camadas e as falas. É o que você manda para os amigos dublarem.
-            </span>
-            <label className="efeito__linha">
-              <span>Incluir minhas gravações</span>
-              <input type="checkbox" className="interruptor" checked={incluirGravacoes} onChange={(e) => setIncluirGravacoes(e.target.checked)} />
-            </label>
-            <button type="button" className="botao botao--contorno" onClick={exportarPacote} disabled={!p || ocupado}>
-              Exportar pacote .dub
-            </button>
-            {pacoteSalvo && <span className="texto-suave texto-mini">Salvo em {pacoteSalvo}</span>}
-          </div>
-          <button type="button" className="botao botao--contorno botao--alto" onClick={() => void rodar(() => nucleo.salvarProjeto())} disabled={!p}>
-            Salvar projeto
-          </button>
-          <button type="button" className="botao botao--contorno botao--alto" onClick={() => navegar({ nome: "editor" })} disabled={!p}>
-            Ajustar no editor
-          </button>
-          <button type="button" className="botao botao--contorno botao--alto" onClick={() => navegar({ nome: "sala", aba: "amigos" })}>
-            Dublar com amigos
+          <span className="texto-suave texto-mini">Salva só o vídeo final (MP4) com as vozes de vocês.</span>
+          <button type="button" className="botao botao--contorno botao--alto" onClick={() => void dublarDeNovo()} disabled={!p || ocupado}>
+            Dublar de novo
           </button>
           <button type="button" className="botao botao--fantasma botao--alto" onClick={() => navegar({ nome: "inicio" })}>
             Voltar ao início

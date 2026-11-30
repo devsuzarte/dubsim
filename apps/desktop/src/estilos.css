@@ -2552,3 +2552,125 @@ input[type="range"] {
     justify-content: center;
   }
 }
+
+/* bordas de aparar visíveis: arrastar para fora recupera o áudio cortado (RF-EDT-17) */
+.clipe__borda {
+  width: 0.625rem;
+  z-index: 2;
+}
+.clipe__borda::after {
+  content: "";
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  width: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.clipe__borda--esq::after {
+  left: 2px;
+}
+.clipe__borda--dir::after {
+  right: 2px;
+}
+.clipe:hover .clipe__borda::after,
+.clipe--selecionado .clipe__borda::after,
+.clipe--arrastando .clipe__borda::after {
+  opacity: 0.85;
+}
+
+/* ------------------------------------------------------------ Estreia (antes da nota) */
+.tela--estreia {
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+}
+.estreia {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.5rem 1.5rem;
+}
+.estreia__video {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.estreia__video .estreia__palco {
+  height: 100%;
+  max-width: 100%;
+  aspect-ratio: 16 / 9;
+}
+.estreia__palco {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: #000;
+}
+.estreia__palco > .video {
+  flex: 1;
+  min-height: 0;
+  border-radius: 0;
+}
+.estreia__controles {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.6), transparent);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.estreia__palco:hover .estreia__controles,
+.estreia__palco:focus-within .estreia__controles {
+  opacity: 1;
+}
+.estreia__controles .icone-botao:not(.icone-botao--play) {
+  color: #fff;
+}
+.estreia__palco--max {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  border-radius: 0;
+  aspect-ratio: auto;
+}
+.estreia__palco--max .video--max {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  border-radius: 0;
+  aspect-ratio: auto;
+}
+.estreia__palco:fullscreen {
+  border-radius: 0;
+}
+.estreia__rodape {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem 1.5rem;
+  text-align: center;
+}
+.estreia__rodape p {
+  margin: 0;
+}
+.resultado__lateral .estreia__palco {
+  aspect-ratio: 16 / 9;
+}

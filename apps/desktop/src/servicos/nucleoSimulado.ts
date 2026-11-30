@@ -313,7 +313,21 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     if (sessao) canal.sessao.emitir(clonar(sessao.view));
   };
   const mudarEstado = (s: SessionState) => {
-    if (sessao) sessao.view.state = s;
+    if (!sessao) return;
+    sessao.view.state = s;
+    if (s === "review" && sessao.view.premiere_plays === 0) {
+      sessao.view.premiere_plays = 1; // estreia para todos (o núcleo real faz o mesmo)
+      const simulados = sessao.view.participants.filter((p) => p.id.endsWith("-simulado"));
+      if (simulados.length) {
+        const id = sessao.view.session_id;
+        depois(1500, () => {
+          if (!sessao || sessao.view.session_id !== id || sessao.view.state !== "review") return;
+          for (const p of simulados) if (!sessao.view.ready_for_results.includes(p.id)) sessao.view.ready_for_results.push(p.id);
+          if (sessao.view.participants.every((p) => sessao!.view.ready_for_results.includes(p.id))) sessao.view.state = "results";
+          emitirSessao();
+        });
+      }
+    }
   };
 
   // ---- nível de entrada: ruído baixo; voz enquanto grava
@@ -697,6 +711,8 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       case "finish_recording":
         so("recording");
         s.terminou.add(participante);
+        // participantes simulados terminam junto
+        for (const p of v.participants) if (p.id.endsWith("-simulado")) s.terminou.add(p.id);
         if (v.participants.every((p) => s.terminou.has(p.id))) mudarEstado("review");
         break;
       case "end_recording":
@@ -708,6 +724,16 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         exigirHost();
         so("review");
         mudarEstado("results");
+        break;
+      case "play_premiere":
+        so("review", "results");
+        v.premiere_plays += 1;
+        break;
+      case "ready_for_results":
+        so("review");
+        if (v.ready_for_results.includes(participante)) throw "Você já pediu para ver o resultado.";
+        v.ready_for_results.push(participante);
+        if (v.participants.every((p) => v.ready_for_results.includes(p.id))) mudarEstado("results");
         break;
       case "close":
         exigirHost();
@@ -897,6 +923,12 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       if (comFala.length === 0)
         throw "A cena ainda não pode ser gravada: marque ao menos uma fala de um personagem no editor.";
       if (jogadores.length === 0) throw "A sessão precisa de ao menos um jogador.";
+      // RF-DUB-12: cada rodada começa do zero
+      if (d.projeto.takes.length > 0) {
+        d.projeto.takes = [];
+        d.projeto.active_takes = {};
+        canal.projeto.emitir(aberto(d));
+      }
       sessao = {
         view: {
           session_id: novoId("sessao-simulada"),
@@ -912,6 +944,8 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           takes: [],
           consolidation: null,
           applied_events: 1,
+          premiere_plays: 0,
+          ready_for_results: [],
         },
         modo,
         excluidos: new Set(),
@@ -956,6 +990,8 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           takes: [],
           consolidation: null,
           applied_events: 1,
+          premiere_plays: 0,
+          ready_for_results: [],
         },
         modo: "lan_host",
         excluidos: new Set(),

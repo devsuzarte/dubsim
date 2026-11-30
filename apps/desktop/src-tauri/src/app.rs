@@ -347,6 +347,28 @@ impl App {
         Ok(aberto)
     }
 
+    /// RF-DUB-12: cada rodada de dublagem começa do zero. Descarta os takes da rodada
+    /// anterior (e os arquivos deles) e salva. A edição da cena fica como está.
+    pub fn nova_rodada(self: &Arc<Self>) -> Resultado<()> {
+        let tem_takes = trava(&self.projeto)
+            .as_ref()
+            .is_some_and(|p| !p.somente_leitura && !p.editor.project().takes.is_empty());
+        if !tem_takes {
+            return Ok(());
+        }
+        self.com_projeto(|p| {
+            let arquivos = p.editor.clear_takes();
+            dubsim_project::save(&p.pasta, p.editor.project()).map_err(|e| e.to_string())?;
+            p.editor.mark_saved();
+            for a in arquivos {
+                let _ = fs::remove_file(p.pasta.join(a));
+            }
+            Ok(())
+        })?;
+        *trava(&self.mix) = MixCarregada::Nenhuma;
+        Ok(())
+    }
+
     fn gravando(&self) -> bool {
         trava(&self.gravacoes)
             .values()

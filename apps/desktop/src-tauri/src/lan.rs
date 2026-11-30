@@ -4,7 +4,9 @@
 //! - anfitrião → participante: `ola` (id da sessão), `events` (envelopes numerados),
 //!   `rejected` (comando recusado);
 //! - participante → anfitrião: `CommandEnvelope` do núcleo de sessão;
-//! - arquivos: `cena.dub` (pacote da cena sem gravações, do anfitrião, RF-PRJ-09) e
+//! - arquivos: `cena.dub` (pacote da cena sem gravações, do anfitrião, RF-PRJ-09),
+//!   `final.dub` (a cena com todas as gravações, enviada ao entrar na revisão, para todos
+//!   assistirem à estreia e verem a mesma nota) e
 //!   `take/<fala>/<take>/<início_ms>` (take gravado, do participante), com SHA-256 e
 //!   confirmação pelo transporte (RF-SES-08).
 
@@ -55,6 +57,10 @@ enum MensagemHost {
 
 /// Id do arquivo do pacote da cena enviado a cada participante.
 const ARQUIVO_CENA: &str = "cena.dub";
+/// Id do pacote final (cena + gravações de todos) enviado ao entrar na revisão.
+const ARQUIVO_FINAL: &str = "final.dub";
+/// Espera máxima pelas confirmações do pacote final antes de tocar a estreia.
+const ESPERA_FINAL: Duration = Duration::from_secs(20);
 
 fn para_bytes(m: &MensagemHost) -> Vec<u8> {
     serde_json::to_vec(m).expect("mensagem serializável")
@@ -80,6 +86,11 @@ pub struct HostLan {
     enviados: Mutex<BTreeMap<PeerId, u64>>,
     com_pacote: Mutex<BTreeSet<PeerId>>,
     pacote: PathBuf,
+    /// Estreia: pacote final enviado, quem ainda não confirmou e quando foi enviado.
+    final_enviado: AtomicBool,
+    final_pendentes: Mutex<BTreeSet<PeerId>>,
+    final_desde: Mutex<Option<Instant>>,
+    estreia_tocada: AtomicBool,
     info: InfoSalaLan,
     parar: AtomicBool,
     _anuncio: Mutex<Option<discovery::AnnounceHandle>>,
@@ -122,6 +133,10 @@ impl HostLan {
             enviados: Mutex::new(BTreeMap::new()),
             com_pacote: Mutex::new(BTreeSet::new()),
             pacote,
+            final_enviado: AtomicBool::new(false),
+            final_pendentes: Mutex::new(BTreeSet::new()),
+            final_desde: Mutex::new(None),
+            estreia_tocada: AtomicBool::new(false),
             info: InfoSalaLan {
                 codigo,
                 endereco: ip_local(),
@@ -154,6 +169,7 @@ impl HostLan {
         self.parar.store(true, Ordering::SeqCst);
         *trava(&self._anuncio) = None;
         let _ = fs::remove_file(&self.pacote);
+        let _ = fs::remove_file(self.pacote.with_extension("final.dub"));
     }
 
     pub fn comando_local(&self, de: &ParticipantId, cmd: Command) -> Resultado<()> {
@@ -180,9 +196,15 @@ impl HostLan {
                         bytes,
                         sha256,
                     } => self.ao_take(&from, &file_id, &bytes, &sha256.to_hex()),
+                    TransportEvent::FileAcknowledged { to, file_id }
+                        if file_id.as_str() == ARQUIVO_FINAL =>
+                    {
+                        trava(&self.final_pendentes).remove(&to);
+                    }
                     _ => {}
                 }
             }
+            self.cuidar_da_estreia();
             self.descarregar();
             let aplicados = self.view().applied_events;
             if aplicados != ultimo {
@@ -291,6 +313,57 @@ impl HostLan {
                 sha256: sha.to_string(),
             },
         );
+    }
+
+    /// Revisão: manda a cena com todas as gravações para cada participante na rede e,
+    /// quando todos confirmarem (ou passado [`ESPERA_FINAL`]), toca a estreia para todos.
+    fn cuidar_da_estreia(&self) {
+        let estado = self.view().state;
+        if estado != dubsim_session::SessionState::Review {
+            return;
+        }
+        if !self.final_enviado.swap(true, Ordering::SeqCst) {
+            let pares: Vec<PeerId> = {
+                let v = self.view();
+                trava(&self.enviados)
+                    .keys()
+                    .filter(|p| v.participants.iter().any(|x| x.id.as_str() == p.as_str()))
+                    .cloned()
+                    .collect()
+            };
+            if let Some(bytes) = self.preparar_final() {
+                for par in &pares {
+                    if trava(&self.rede)
+                        .send_file(par, FileId::new(ARQUIVO_FINAL), bytes.clone())
+                        .is_ok()
+                    {
+                        trava(&self.final_pendentes).insert(par.clone());
+                    }
+                }
+            }
+            *trava(&self.final_desde) = Some(Instant::now());
+        }
+        let pronto = trava(&self.final_pendentes).is_empty()
+            || trava(&self.final_desde).is_some_and(|t| t.elapsed() > ESPERA_FINAL);
+        if pronto && !self.estreia_tocada.swap(true, Ordering::SeqCst) {
+            let id = self.id_host();
+            let _ = trava(&self.sessao).handle(&id, Command::PlayPremiere);
+        }
+    }
+
+    /// Pacote final: a cena do anfitrião com todas as gravações (takes ativos).
+    fn preparar_final(&self) -> Option<Vec<u8>> {
+        let app = self.app.upgrade()?;
+        let aberto = app.salvar().ok()?;
+        let destino = self.pacote.with_extension("final.dub");
+        dubsim_project::exportar_pacote(
+            &PathBuf::from(&aberto.pasta),
+            &aberto.projeto,
+            &destino,
+            true,
+        )
+        .ok()?;
+        fs::read(&destino).ok()
     }
 
     /// Envia a cada participante os eventos que ele ainda não recebeu.
@@ -467,6 +540,16 @@ impl ClienteLan {
                     } if file_id.as_str() == ARQUIVO_CENA && self.abrir_cena(&bytes).is_ok() => {
                         let _ = trava(&self.rede).acknowledge_file(&from, &file_id);
                     }
+                    TransportEvent::FileReceived {
+                        from,
+                        file_id,
+                        bytes,
+                        ..
+                    } if file_id.as_str() == ARQUIVO_FINAL
+                        && self.abrir_pacote(&bytes, ARQUIVO_FINAL, "final").is_ok() =>
+                    {
+                        let _ = trava(&self.rede).acknowledge_file(&from, &file_id);
+                    }
                     _ => {}
                 }
             }
@@ -518,10 +601,15 @@ impl ClienteLan {
 
     /// Guarda o pacote recebido, importa numa pasta própria e abre a cena (somente leitura).
     fn abrir_cena(&self, bytes: &[u8]) -> Resultado<()> {
+        self.abrir_pacote(bytes, ARQUIVO_CENA, "cena")
+    }
+
+    /// Guarda `bytes` como `arquivo`, importa em `pasta` e abre como cópia da sala.
+    fn abrir_pacote(&self, bytes: &[u8], arquivo: &str, pasta: &str) -> Resultado<()> {
         let app = self.app.upgrade().ok_or("App encerrado.")?;
-        let arquivo = self.pasta.join(ARQUIVO_CENA);
+        let arquivo = self.pasta.join(arquivo);
         gravar_duravel(&arquivo, bytes)?;
-        let destino = self.pasta.join("cena");
+        let destino = self.pasta.join(pasta);
         let _ = fs::remove_dir_all(&destino);
         dubsim_project::importar_pacote(&arquivo, &destino).map_err(|e| e.to_string())?;
         app.abrir_copia_lan(&destino)?;

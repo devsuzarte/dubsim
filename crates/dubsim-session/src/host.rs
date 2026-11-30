@@ -276,6 +276,29 @@ impl HostSession {
             }
             Command::EndRecording => Ok(self.consolidation_events(ConsolidationTrigger::HostEnded)),
             Command::ConcludeReview => Ok(vec![self.state_change(SessionState::Results)]),
+            Command::PlayPremiere => Ok(vec![Event::PremierePlayed {
+                participant: from.clone(),
+            }]),
+            Command::ReadyForResults => {
+                if self.data.ready_for_results.contains(from) {
+                    return Err(reject(
+                        RejectionCode::AlreadyReady,
+                        "Você já pediu para ver o resultado.",
+                    ));
+                }
+                let mut events = vec![Event::ParticipantReadyForResults {
+                    participant: from.clone(),
+                }];
+                let all_ready = self
+                    .data
+                    .participants
+                    .iter()
+                    .all(|p| &p.id == from || self.data.ready_for_results.contains(&p.id));
+                if all_ready {
+                    events.push(self.state_change(SessionState::Results));
+                }
+                Ok(events)
+            }
             Command::Close => Ok(vec![self.state_change(SessionState::Closed)]),
         }
     }
@@ -390,6 +413,20 @@ impl HostSession {
                 .all(|p| self.data.finished.contains(&p.id));
             if remaining_all_finished {
                 events.extend(self.consolidation_events(ConsolidationTrigger::AllFinished));
+            }
+        }
+        // Na revisão, se todos os que ficaram já pediram o resultado, a nota aparece.
+        if self.data.state == SessionState::Review {
+            let mut restantes = self
+                .data
+                .participants
+                .iter()
+                .filter(|p| &p.id != who)
+                .peekable();
+            if restantes.peek().is_some()
+                && restantes.all(|p| self.data.ready_for_results.contains(&p.id))
+            {
+                events.push(self.state_change(SessionState::Results));
             }
         }
         Ok(events)

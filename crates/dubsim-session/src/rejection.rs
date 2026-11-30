@@ -59,6 +59,8 @@ pub enum RejectionCode {
     DuplicateTake,
     /// Participante já informou que terminou a gravação.
     AlreadyFinished,
+    /// Participante já pediu para ver o resultado.
+    AlreadyReady,
 }
 
 impl RejectionCode {
@@ -90,6 +92,7 @@ impl RejectionCode {
             RejectionCode::InvalidSha256 => "invalid_sha256",
             RejectionCode::DuplicateTake => "duplicate_take",
             RejectionCode::AlreadyFinished => "already_finished",
+            RejectionCode::AlreadyReady => "already_ready",
         }
     }
 }

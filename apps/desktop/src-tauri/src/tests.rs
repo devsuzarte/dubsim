@@ -256,6 +256,47 @@ fn rf_edt_10_rf_dub_11_rf_prj_09_10_11_importar_gravar_pontuar_exportar() {
     assert_ne!(importado.pasta, aberto.pasta);
     let bib = app.biblioteca();
     assert_eq!(bib.len(), 2, "{bib:?}");
+
+    // Estreia antes da nota (RF-EXP-08) e nova rodada do zero (RF-DUB-12).
+    app.abrir(Path::new(&aberto.pasta)).unwrap();
+    let v = app
+        .sessoes
+        .iniciar(
+            &app,
+            crate::sessao::Modo::Sozinho,
+            &[crate::dto::JogadorLocal {
+                id: "j1".into(),
+                nome: "Jogador 1".into(),
+            }],
+        )
+        .unwrap();
+    assert_eq!(v.state, SessionState::Recording);
+    let depois = app.projeto_aberto().unwrap();
+    assert!(
+        depois.projeto.takes.is_empty(),
+        "nova rodada começa sem takes"
+    );
+    assert!(
+        !Path::new(&aberto.pasta)
+            .join("takes")
+            .join("take-1.wav")
+            .exists(),
+        "o arquivo do take da rodada anterior foi apagado"
+    );
+    let v = app
+        .sessoes
+        .comando(&app, "j1", Command::FinishRecording)
+        .unwrap();
+    assert_eq!(v.state, SessionState::Review);
+    assert_eq!(
+        v.premiere_plays, 1,
+        "a estreia toca sozinha ao entrar na revisão"
+    );
+    let v = app
+        .sessoes
+        .comando(&app, "j1", Command::ReadyForResults)
+        .unwrap();
+    assert_eq!(v.state, SessionState::Results);
 }
 
 #[test]
@@ -370,6 +411,48 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
             })
         }),
         "o take do amigo chegou íntegro ao anfitrião"
+    );
+
+    // Estreia: todos terminam, o anfitrião manda a cena com as gravações e toca para todos.
+    amigo
+        .sessoes
+        .comando(&amigo, &id_amigo, Command::FinishRecording)
+        .unwrap();
+    host.sessoes
+        .comando(&host, "anfitriao", Command::FinishRecording)
+        .unwrap();
+    assert!(
+        esperar(Duration::from_secs(25), || {
+            amigo
+                .sessoes
+                .view()
+                .is_some_and(|v| v.state == SessionState::Review && v.premiere_plays >= 1)
+        }),
+        "a estreia começou para o amigo"
+    );
+    assert!(
+        amigo.projeto_aberto().is_ok_and(|p| p
+            .projeto
+            .takes
+            .iter()
+            .any(|t| t.participant.as_str() == id_amigo)),
+        "o amigo recebeu a cena final com as gravações"
+    );
+    host.sessoes
+        .comando(&host, "anfitriao", Command::ReadyForResults)
+        .unwrap();
+    amigo
+        .sessoes
+        .comando(&amigo, &id_amigo, Command::ReadyForResults)
+        .unwrap();
+    assert!(
+        esperar(Duration::from_secs(5), || {
+            amigo
+                .sessoes
+                .view()
+                .is_some_and(|v| v.state == SessionState::Results)
+        }),
+        "a nota aparece quando todos pedem"
     );
 }
 

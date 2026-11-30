@@ -27,6 +27,8 @@ pub(crate) struct SessionData {
     pub takes: Vec<DeliveredTake>,
     pub consolidation: Option<crate::ConsolidationReport>,
     pub applied_events: u64,
+    pub premiere_plays: u32,
+    pub ready_for_results: BTreeSet<ParticipantId>,
 }
 
 fn inconsistent(event: &Event, reason: impl Into<String>) -> ReplicaError {
@@ -70,6 +72,8 @@ impl SessionData {
                     takes: Vec::new(),
                     consolidation: None,
                     applied_events: 1,
+                    premiere_plays: 0,
+                    ready_for_results: BTreeSet::new(),
                 })
             }
             _ => Err(ReplicaError::MissingSessionCreated {
@@ -130,6 +134,7 @@ impl SessionData {
                 }
                 self.participants.retain(|p| &p.id != participant);
                 self.finished.remove(participant);
+                self.ready_for_results.remove(participant);
                 self.assignments.retain(|_, owner| owner != participant);
             }
             Event::StateChanged { from, to } => {
@@ -186,6 +191,18 @@ impl SessionData {
             Event::SessionConsolidated { report } => {
                 self.consolidation = Some(report.clone());
             }
+            Event::PremierePlayed { .. } => {
+                self.premiere_plays = self.premiere_plays.saturating_add(1);
+            }
+            Event::ParticipantReadyForResults { participant } => {
+                if !self.is_participant(participant) {
+                    return Err(inconsistent(
+                        event,
+                        format!("«{participant}» não está na sessão"),
+                    ));
+                }
+                self.ready_for_results.insert(participant.clone());
+            }
         }
         self.applied_events += 1;
         Ok(())
@@ -206,6 +223,8 @@ impl SessionData {
             takes: self.takes.clone(),
             consolidation: self.consolidation.clone(),
             applied_events: self.applied_events,
+            premiere_plays: self.premiere_plays,
+            ready_for_results: self.ready_for_results.clone(),
         }
     }
 }

@@ -388,8 +388,10 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
   const esq = useRef<HTMLSpanElement | null>(null);
   const dir = useRef<HTMLSpanElement | null>(null);
   const [arrastando, setArrastando] = useState(false);
+  const [previa, setPrevia] = useState<{ source_in_ms: number; start_ms: number; duration_ms: number } | null>(null);
   const arrasto = useRef<Draggable | null>(null);
   const fonte = p.sources.find((s) => s.id === clipe.source);
+  const vis = previa ?? clipe;
   const cor = corDaCamada(p, camada);
   const ehPersonagem = camada.kind.type === "character";
   const selecionado = selecao?.tipo === "clipe" && selecao.clipe === clipe.id;
@@ -402,8 +404,9 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
         : "música e efeitos";
 
   // estado mais recente para os callbacks do Draggable
-  const atual = useRef({ clipe, camada, aoEditar, dur, ferramenta });
-  atual.current = { clipe, camada, aoEditar, dur, ferramenta };
+  const duracaoFonte = fonte?.duration_ms ?? clipe.source_in_ms + clipe.duration_ms;
+  const atual = useRef({ clipe, camada, aoEditar, dur, ferramenta, duracaoFonte });
+  atual.current = { clipe, camada, aoEditar, dur, ferramenta, duracaoFonte };
 
   // depois que o núcleo devolve o projeto, a posição vem de left/width: zera o arraste
   useLayoutEffect(() => {
@@ -470,22 +473,31 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
       const proxy = document.createElement("div");
       let largura = 1;
       const calcular = (x: number) => {
-        const { clipe: k, dur: duracao } = atual.current;
+        const { clipe: k, camada: c, dur: duracao, duracaoFonte } = atual.current;
         const dms = (x / largura) * duracao;
+        // vizinhos na mesma camada: a borda pode voltar até eles, nunca passar por cima
+        const antes = c.clips.filter((o) => o.id !== k.id && o.start_ms + o.duration_ms <= k.start_ms);
+        const depois = c.clips.filter((o) => o.id !== k.id && o.start_ms >= k.start_ms + k.duration_ms);
+        const limiteEsq = antes.reduce((m, o) => Math.max(m, o.start_ms + o.duration_ms), 0);
+        const limiteDir = depois.reduce((m, o) => Math.min(m, o.start_ms), duracao);
         if (lado === "dir") {
-          return { source_in_ms: k.source_in_ms, start_ms: k.start_ms, duration_ms: Math.max(MIN_CLIPE_MS, Math.round(k.duration_ms + dms)) };
+          // estende até o fim do arquivo de origem (restaura o que foi cortado), o vizinho ou o fim da cena
+          const max = Math.min(duracaoFonte - k.source_in_ms, limiteDir - k.start_ms);
+          const d = Math.round(k.duration_ms + dms);
+          return { source_in_ms: k.source_in_ms, start_ms: k.start_ms, duration_ms: Math.max(MIN_CLIPE_MS, Math.min(max, d)) };
         }
-        const desloc = Math.min(Math.round(dms), k.duration_ms - MIN_CLIPE_MS);
+        // para a esquerda, recupera áudio anterior do arquivo (desloc negativo), limitado ao começo
+        // do arquivo, ao vizinho e ao zero da timeline
+        const minDesloc = -Math.min(k.source_in_ms, k.start_ms - limiteEsq);
+        const desloc = Math.max(minDesloc, Math.min(Math.round(dms), k.duration_ms - MIN_CLIPE_MS));
         return {
           source_in_ms: k.source_in_ms + desloc,
           start_ms: k.start_ms + desloc,
           duration_ms: k.duration_ms - desloc,
         };
       };
-      const aplicarVisual = (v: { start_ms: number; duration_ms: number }) => {
-        el.style.left = pct(v.start_ms, atual.current.dur);
-        el.style.width = pct(v.duration_ms, atual.current.dur);
-      };
+      // prévia durante o arraste: posição, largura e a onda do trecho recuperado
+      const aplicarVisual = (v: { source_in_ms: number; start_ms: number; duration_ms: number } | null) => setPrevia(v);
       const [d] = Draggable.create(proxy, {
         trigger: alca,
         type: "x",
@@ -500,9 +512,12 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
         async onRelease() {
           const { clipe: k, camada: c } = atual.current;
           const v = calcular(this.x);
-          if (Math.abs(this.x) < 1) return;
-          const ok = await atual.current.aoEditar({ type: "trim_clip", layer: c.id, clip: k.id, ...v });
-          if (!ok) aplicarVisual(atual.current.clipe);
+          if (Math.abs(this.x) < 1) {
+            aplicarVisual(null);
+            return;
+          }
+          await atual.current.aoEditar({ type: "trim_clip", layer: c.id, clip: k.id, ...v });
+          aplicarVisual(null);
         },
       });
       return d;
@@ -536,10 +551,10 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
       ref={ref}
       role="button"
       tabIndex={0}
-      className={`clipe${ehPersonagem ? " clipe--personagem" : ""}${selecionado ? " clipe--selecionado" : ""}${arrastando ? " clipe--arrastando" : ""}${ferramenta === "cortar" ? " clipe--cortar" : ""}`}
+      className={`clipe${ehPersonagem ? " clipe--personagem" : ""}${selecionado ? " clipe--selecionado" : ""}${arrastando || previa ? " clipe--arrastando" : ""}${ferramenta === "cortar" ? " clipe--cortar" : ""}`}
       style={{
-        left: pct(clipe.start_ms, dur),
-        width: pct(clipe.duration_ms, dur),
+        left: pct(vis.start_ms, dur),
+        width: pct(vis.duration_ms, dur),
         borderColor: selecionado ? COR.texto : cor,
         background: ehPersonagem ? cor : "#262A34",
         color: ehPersonagem ? COR.fundo : "#D6D8DE",
@@ -554,15 +569,15 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
         <FormaDeOnda
           fonte={fonte.id}
           duracaoFonteMs={fonte.duration_ms}
-          inicioMs={clipe.source_in_ms}
-          duracaoMs={clipe.duration_ms}
+          inicioMs={vis.source_in_ms}
+          duracaoMs={vis.duration_ms}
           cor={ehPersonagem ? "rgba(11,12,16,0.35)" : "rgba(214,216,222,0.28)"}
           className="clipe__onda"
         />
       )}
       <span className="clipe__rotulo">{rotulo}</span>
-      <span ref={esq} className="clipe__borda clipe__borda--esq" aria-hidden="true" title="Arraste para aparar o início" />
-      <span ref={dir} className="clipe__borda clipe__borda--dir" aria-hidden="true" title="Arraste para aparar o fim" />
+      <span ref={esq} className="clipe__borda clipe__borda--esq" aria-hidden="true" title="Arraste para aparar ou recuperar o início" />
+      <span ref={dir} className="clipe__borda clipe__borda--dir" aria-hidden="true" title="Arraste para aparar ou recuperar o fim" />
     </div>
   );
 }

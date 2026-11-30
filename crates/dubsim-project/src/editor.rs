@@ -269,6 +269,47 @@ impl Editor {
         Ok(())
     }
 
+    /// Nova rodada de dublagem (RF-DUB-12): descarta todos os takes, os takes ativos e as
+    /// fontes de áudio usadas só por eles. Não entra no desfazer e vale também para o
+    /// histórico, para nenhum desfazer trazer de volta um take cujo arquivo já foi apagado.
+    /// Devolve os arquivos (relativos à pasta do projeto) que deixaram de ser usados.
+    pub fn clear_takes(&mut self) -> Vec<String> {
+        let fontes_de_takes: Vec<SourceId> = self
+            .project
+            .takes
+            .iter()
+            .map(|t| t.source.clone())
+            .collect();
+        let usadas_por_clipes = |p: &Project, id: &SourceId| {
+            p.layers
+                .iter()
+                .any(|l| l.clips.iter().any(|c| &c.source == id))
+        };
+        let arquivos: Vec<String> = self
+            .project
+            .sources
+            .iter()
+            .filter(|s| fontes_de_takes.contains(&s.id) && !usadas_por_clipes(&self.project, &s.id))
+            .map(|s| s.file.clone())
+            .collect();
+        let limpar = |p: &mut Project| {
+            let remover: Vec<SourceId> = p
+                .takes
+                .iter()
+                .map(|t| t.source.clone())
+                .filter(|id| !usadas_por_clipes(p, id))
+                .collect();
+            p.takes.clear();
+            p.active_takes.clear();
+            p.sources.retain(|s| !remover.contains(&s.id));
+        };
+        limpar(&mut self.project);
+        for snap in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            limpar(snap);
+        }
+        arquivos
+    }
+
     fn push_undo(&mut self, state: Project) {
         self.undo.push_back(state);
         while self.undo.len() > UNDO_LIMIT {

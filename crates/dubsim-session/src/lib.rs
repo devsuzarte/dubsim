@@ -117,6 +117,12 @@ pub struct SessionView {
     pub consolidation: Option<ConsolidationReport>,
     /// Número de eventos aplicados (= `seq` do último evento).
     pub applied_events: u64,
+    /// Quantas vezes a estreia foi tocada para todos; cada aumento = tocar do início.
+    #[serde(default)]
+    pub premiere_plays: u32,
+    /// Participantes que pediram para ver a nota (revisão).
+    #[serde(default)]
+    pub ready_for_results: BTreeSet<ParticipantId>,
 }
 
 /// CONTRATO: cria a sessão single player como sessão de um participante que é o host (RF-SES-02).

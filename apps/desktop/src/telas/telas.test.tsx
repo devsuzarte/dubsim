@@ -113,7 +113,7 @@ describe("Sala", () => {
 });
 
 describe("Resultado", () => {
-  it("rf_prj_06_exportar_mp4_usa_o_destino_escolhido", async () => {
+  it("rf_prj_06_salvar_video_usa_o_destino_escolhido", async () => {
     const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
     const demo = await abrirDemo(nucleo);
     await nucleo.iniciarSessao("sozinho", [{ id: "j1", nome: "Jogador 1" }]);
@@ -129,8 +129,35 @@ describe("Resultado", () => {
     });
     montar({ nome: "resultado" }, nucleo, demo);
     expect(await screen.findByLabelText("Classificação A")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Exportar MP4 para o PC" }));
+    // a nota não oferece pacote .dub nem voltar ao editor
+    expect(screen.queryByRole("button", { name: /\.dub/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /editor/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Salvar vídeo" }));
     await waitFor(() => expect(exportar).toHaveBeenCalledWith(expect.stringMatching(/\.mp4$/)));
+  });
+
+  it("rf_exp_08_estreia_antes_da_nota", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const tocar = vi.spyOn(nucleo, "tocar");
+    const resultado = vi.spyOn(nucleo, "resultadoCena");
+    const comando = vi.spyOn(nucleo, "comandoSessao");
+    montar(undefined, nucleo);
+    // sozinho: escolhe a cena, dubla e conclui
+    fireEvent.click(await screen.findByRole("button", { name: /Dublar sozinho/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Concluir/ }));
+    // a estreia toca sozinha; a nota ainda não aparece
+    expect(await screen.findByRole("button", { name: "Maximizar vídeo" })).toBeInTheDocument();
+    await waitFor(() => expect(tocar).toHaveBeenCalledWith(0, null));
+    expect(resultado).not.toHaveBeenCalled();
+    // depois que a cena para, "Ver resultado" libera e leva à nota
+    await act(async () => {
+      await nucleo.pausar();
+    });
+    const ver = await screen.findByRole("button", { name: "Ver resultado" });
+    await waitFor(() => expect(ver).toBeEnabled());
+    fireEvent.click(ver);
+    await waitFor(() => expect(comando.mock.calls.some(([, c]) => c.type === "ready_for_results")).toBe(true));
+    await waitFor(() => expect(resultado).toHaveBeenCalled());
   });
 });
 

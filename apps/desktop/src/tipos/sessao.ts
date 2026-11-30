@@ -40,6 +40,10 @@ export interface SessionView {
   consolidation: RelatorioConsolidacao | null;
   /** número de eventos já aplicados (muda a cada alteração da sessão) */
   applied_events: number;
+  /** quantas vezes a estreia foi tocada para todos (cada aumento = tocar do início) */
+  premiere_plays: number;
+  /** participantes que pediram para ver a nota */
+  ready_for_results: string[];
 }
 
 /** `DeliveredTake` */

@@ -38,6 +38,8 @@ fn sample_commands() -> Vec<(&'static str, Command)> {
         (ANA, Command::FinishRecording),
         (HOST, Command::EndRecording),
         (HOST, Command::ConcludeReview),
+        (ANA, Command::PlayPremiere),
+        (ANA, Command::ReadyForResults),
         (HOST, Command::Close),
     ]
 }
@@ -79,8 +81,11 @@ fn expected_allowed(state: SessionState, cmd: &Command) -> bool {
                 | "close"
         ),
         S::Consolidation => matches!(name, "leave" | "kick" | "close"),
-        S::Review => matches!(name, "leave" | "kick" | "conclude_review" | "close"),
-        S::Results => matches!(name, "leave" | "kick" | "close"),
+        S::Review => matches!(
+            name,
+            "leave" | "kick" | "conclude_review" | "play_premiere" | "ready_for_results" | "close"
+        ),
+        S::Results => matches!(name, "leave" | "kick" | "play_premiere" | "close"),
         S::Closed => false,
     }
 }
@@ -285,4 +290,35 @@ fn rf_ses_03_comando_de_host_por_participante_e_recusado() {
         },
     );
     assert_eq!(r.code, RejectionCode::NotHost);
+}
+
+// ---------- estreia antes da nota (RF-EXP-08) ----------
+
+#[test]
+fn rf_exp_08_estreia_para_todos_e_nota_quando_todos_pedem() {
+    let mut host = two_players_in(SessionState::Review);
+    // qualquer um toca a estreia para todos; o contador sobe a cada vez
+    ok(&mut host, ANA, Command::PlayPremiere);
+    ok(&mut host, HOST, Command::PlayPremiere);
+    assert_eq!(host.view().premiere_plays, 2);
+    // a nota só aparece quando todos pedem
+    let ev = ok(&mut host, ANA, Command::ReadyForResults);
+    assert_eq!(states_from_events(&ev), Vec::<SessionState>::new());
+    assert_eq!(host.state(), SessionState::Review);
+    assert!(host.view().ready_for_results.contains(&p(ANA)));
+    let r = rejected(&mut host, ANA, Command::ReadyForResults);
+    assert_eq!(r.code, RejectionCode::AlreadyReady);
+    let ev = ok(&mut host, HOST, Command::ReadyForResults);
+    assert_eq!(states_from_events(&ev), vec![SessionState::Results]);
+    // nos resultados ainda dá para rever a estreia
+    ok(&mut host, ANA, Command::PlayPremiere);
+    assert_eq!(host.view().premiere_plays, 3);
+}
+
+#[test]
+fn rf_exp_08_quem_sai_nao_trava_a_nota() {
+    let mut host = two_players_in(SessionState::Review);
+    ok(&mut host, HOST, Command::ReadyForResults);
+    let ev = ok(&mut host, ANA, Command::Leave);
+    assert_eq!(states_from_events(&ev), vec![SessionState::Results]);
 }

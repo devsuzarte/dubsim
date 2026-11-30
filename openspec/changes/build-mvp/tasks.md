@@ -49,3 +49,12 @@
 - [x] 8.5 Relógio interpolado e correção suave do vídeo; verificar a olho no Windows (RNF-EXP-08)
 - [x] 8.6 "Dublar com amigos" numa sala só (mesmo PC + rede); verificar com Vitest e o teste LAN do `src-tauri` (RF-EXP-07)
 - [ ] 8.7 (Windows) conferir fluidez do vídeo e a voz guia com fones; verificar com `npm run tauri dev`
+
+## 9. Estreia, aparo e rodadas (pedido de 30/11/2026, tarde)
+
+- [x] 9.1 Arrastar a borda do clipe recupera o áudio cortado, limitado à origem e ao vizinho; verificar com `rf_edt_17_borda_recupera_audio_cortado` (RF-EDT-17)
+- [x] 9.2 `play_premiere` e `ready_for_results` no núcleo de sessão; verificar com `tests/estados.rs` (RF-SES-13)
+- [x] 9.3 Pacote final com as gravações enviado aos participantes da rede antes da estreia; verificar com o teste LAN do `src-tauri` (RF-SES-13)
+- [x] 9.4 Tela de estreia (tocar para todos, maximizar, rever, "Ver resultado") e nota só com "Salvar vídeo" e "Dublar de novo"; verificar com Vitest (RF-EXP-08, RF-EXP-03)
+- [x] 9.5 Nova rodada descarta os takes anteriores; verificar com `rf_dub_12_nova_rodada_descarta_os_takes` e o teste de ponta a ponta (RF-DUB-12)
+- [ ] 9.6 (Windows, 2 PCs) estreia tocando junto nos dois PCs; verificar a olho

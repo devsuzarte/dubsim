@@ -912,3 +912,91 @@ fn rf_edt_07_mensagens_de_erro_em_portugues() {
     assert_eq!(msgs[2], "O nome não pode ficar vazio.");
     assert!(msgs[3].contains("não pode ser excluída"));
 }
+
+// ---------- RF-EDT-17 recuperar parte do corte pela borda ----------
+
+#[test]
+fn rf_edt_17_borda_recupera_audio_cortado() {
+    let mut e = editor();
+    // divide em 12 s e em 15 s e apaga o pedaço do meio (o "corte")
+    e.apply(Edit::SplitClip {
+        layer: lid("camada-1"),
+        clip: cid("clipe-1"),
+        at_ms: 12_000,
+    })
+    .unwrap();
+    e.apply(Edit::SplitClip {
+        layer: lid("camada-1"),
+        clip: cid("clipe-4"),
+        at_ms: 15_000,
+    })
+    .unwrap();
+    let meio = camada(e.project(), "camada-1").clips[1].id.clone();
+    e.apply(Edit::DeleteClip {
+        layer: lid("camada-1"),
+        clip: meio,
+    })
+    .unwrap();
+    // arrasta a borda direita do primeiro pedaço 1 s para a direita: volta 12–13 s do arquivo
+    e.apply(Edit::TrimClip {
+        layer: lid("camada-1"),
+        clip: cid("clipe-1"),
+        source_in_ms: 0,
+        start_ms: 0,
+        duration_ms: 13_000,
+    })
+    .unwrap();
+    // arrasta a borda esquerda do último pedaço 1 s para a esquerda: volta 14–15 s do arquivo
+    let ultimo = camada(e.project(), "camada-1").clips[1].clone();
+    assert_eq!((ultimo.start_ms, ultimo.source_in_ms), (15_000, 15_000));
+    e.apply(Edit::TrimClip {
+        layer: lid("camada-1"),
+        clip: ultimo.id.clone(),
+        source_in_ms: 14_000,
+        start_ms: 14_000,
+        duration_ms: ultimo.duration_ms + 1_000,
+    })
+    .unwrap();
+    let clips = &camada(e.project(), "camada-1").clips;
+    assert_eq!((clips[0].start_ms, clips[0].duration_ms), (0, 13_000));
+    assert_eq!(
+        (
+            clips[1].start_ms,
+            clips[1].source_in_ms,
+            clips[1].duration_ms
+        ),
+        (14_000, 14_000, 16_000)
+    );
+    // não dá para passar por cima do vizinho
+    let err = e.apply(Edit::TrimClip {
+        layer: lid("camada-1"),
+        clip: cid("clipe-1"),
+        source_in_ms: 0,
+        start_ms: 0,
+        duration_ms: 14_500,
+    });
+    assert!(err.is_err());
+}
+
+// ---------- RF-DUB-12 nova rodada começa do zero ----------
+
+#[test]
+fn rf_dub_12_nova_rodada_descarta_os_takes() {
+    let mut e = editor();
+    let fontes_antes = e.project().sources.len();
+    let (t, s) = take("t1", "fala-1", 0, 4_000);
+    e.add_take(t, s).unwrap();
+    e.apply(Edit::MoveTake {
+        take: tid("t1"),
+        start_ms: 30,
+    })
+    .unwrap();
+    let arquivos = e.clear_takes();
+    assert_eq!(arquivos.len(), 1, "o arquivo do take deixa de ser usado");
+    let p = e.project();
+    assert!(p.takes.is_empty() && p.active_takes.is_empty());
+    assert_eq!(p.sources.len(), fontes_antes);
+    // desfazer não traz o take de volta
+    assert!(e.undo());
+    assert!(e.project().takes.is_empty());
+}

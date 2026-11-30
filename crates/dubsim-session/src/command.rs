@@ -54,6 +54,11 @@ pub enum Command {
     EndRecording,
     /// O host conclui a revisão e a sessão vai para resultados.
     ConcludeReview,
+    /// Estreia: toca a dublagem montada para todos ao mesmo tempo (revisão ou resultados).
+    /// Qualquer participante pode pedir; cada pedido incrementa `premiere_plays`.
+    PlayPremiere,
+    /// O remetente quer ver a nota. Quando todos pedirem, a sessão vai para resultados.
+    ReadyForResults,
     /// O host encerra a sessão (de qualquer estado, exceto encerrada).
     Close,
 }
@@ -76,6 +81,8 @@ impl Command {
             Command::FinishRecording => "finish_recording",
             Command::EndRecording => "end_recording",
             Command::ConcludeReview => "conclude_review",
+            Command::PlayPremiere => "play_premiere",
+            Command::ReadyForResults => "ready_for_results",
             Command::Close => "close",
         }
     }
@@ -97,6 +104,8 @@ impl Command {
             Command::FinishRecording => "concluir a gravação",
             Command::EndRecording => "encerrar a gravação",
             Command::ConcludeReview => "concluir a revisão",
+            Command::PlayPremiere => "tocar a estreia",
+            Command::ReadyForResults => "pedir o resultado",
             Command::Close => "encerrar a sessão",
         }
     }
@@ -137,7 +146,8 @@ impl Command {
             Command::RecordTakeDelivered { .. }
             | Command::FinishRecording
             | Command::EndRecording => state == S::Recording,
-            Command::ConcludeReview => state == S::Review,
+            Command::ConcludeReview | Command::ReadyForResults => state == S::Review,
+            Command::PlayPremiere => matches!(state, S::Review | S::Results),
         }
     }
 }

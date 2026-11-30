@@ -148,9 +148,9 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
   }, [ocupado, pausarEventos]);
   useEffect(() => () => pausarEventos(false), [pausarEventos]);
 
-  // Resultado quando a sessão terminar (todos prontos ou anfitrião encerrou).
+  // Estreia quando todos concluírem (ou o anfitrião encerrar): a cena toca para todos.
   useEffect(() => {
-    if (sessao?.state === "results") navegar({ nome: "resultado" });
+    if (sessao?.state === "review" || sessao?.state === "results") navegar({ nome: "resultado" });
   }, [sessao?.state, navegar]);
 
   // cursor da faixa: posição estimada a cada quadro de tela (sincronia, sem re-render)
@@ -282,23 +282,17 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
         s = nova;
       }
     }
-    const souHost = locais.some((j) => j.id === s.host);
-    if (souHost && s.state === "review") {
-      const nova = await rodar(() => nucleo.comandoSessao(s.host, cmd.concluirRevisao()));
-      if (nova) s = nova;
-    }
     definirSessao(s);
-    if (s.state === "results") navegar({ nome: "resultado" });
+    if (s.state === "review" || s.state === "results") navegar({ nome: "resultado" });
     else setAguardando(true);
   }
 
   async function encerrarSemEsperar() {
     if (!sessao) return;
-    let s = await rodar(() => nucleo.comandoSessao(sessao.host, cmd.encerrarGravacao()));
-    if (s?.state === "review") s = await rodar(() => nucleo.comandoSessao(sessao.host, cmd.concluirRevisao()));
+    const s = await rodar(() => nucleo.comandoSessao(sessao.host, cmd.encerrarGravacao()));
     if (s) {
       definirSessao(s);
-      if (s.state === "results") navegar({ nome: "resultado" });
+      if (s.state === "review" || s.state === "results") navegar({ nome: "resultado" });
     }
   }
 
@@ -484,7 +478,7 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
           <div className="modal__caixa modal__caixa--estreita">
             <h2 className="modal__titulo">Aguardando os outros jogadores</h2>
             <p className="texto-suave">
-              {prontos} de {participantes} prontos. O resultado aparece quando todos terminarem.
+              {prontos} de {participantes} prontos. A cena estreia para todos quando todos terminarem.
             </p>
             <div className="linha-botoes">
               <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => setAguardando(false)}>
