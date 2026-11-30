@@ -7,4 +7,19 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+# Ganchos de teste (derrubar/religar enlace, corromper a próxima cópia de arquivo,
+# inspecionar filas) e a rede em loopback que implementa `ContractNetwork`.
+# Desligado no aplicativo; ligado só pelas dev-dependencies abaixo e em
+# `dubsim-contract-tests`.
+ganchos-teste = []
+
 [dependencies]
+dubsim-domain.workspace = true
+dubsim-transport.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# Liga os ganchos de teste nos testes de integração deste crate.
+dubsim-net = { path = ".", features = ["ganchos-teste"] }

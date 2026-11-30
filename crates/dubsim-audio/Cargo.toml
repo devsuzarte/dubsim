@@ -8,3 +8,16 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+dubsim-domain.workspace = true
+dubsim-project.workspace = true
+dubsim-effects.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+# Leitura de WAV (Apache-2.0).
+hound = "3.5"
+# E/S de áudio (Apache-2.0); mesma versão validada nos protótipos V1, V2 e V3.
+cpal = "0.18"
+
+[dev-dependencies]
+tempfile = "3"
+serde_json.workspace = true

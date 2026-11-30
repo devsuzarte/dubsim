@@ -115,6 +115,15 @@ impl CadeiaConfig {
     pub fn para_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("serialização da cadeia")
     }
+
+    /// `true` se algum efeito nativo está ativo (sem bypass). Cadeia vazia, toda em
+    /// bypass ou só com `plugin_externo` (não executado no MVP) não altera o sinal, e a
+    /// mixagem pode pular o processamento.
+    pub fn tem_efeito_ativo(&self) -> bool {
+        self.efeitos
+            .iter()
+            .any(|e| !e.bypass && !matches!(e.tipo, TipoEfeito::PluginExterno(_)))
+    }
 }
 
 struct Elo {
@@ -188,6 +197,63 @@ impl Cadeia {
     /// Cauda total dos efeitos ativos.
     pub fn cauda(&self) -> usize {
         self.ativos().map(|p| p.cauda()).sum()
+    }
+}
+
+/// Uma instância independente da cadeia por canal (mixagem estéreo, contratos-mvp §3.2).
+///
+/// Os efeitos da V5 são mono e guardam estado (envelope do compressor, linhas de atraso do
+/// reverb, análise do autotune); por isso cada canal precisa da sua própria instância.
+/// Todas as instâncias vêm da mesma configuração e têm a mesma latência e cauda.
+pub struct CadeiaPorCanal {
+    canais: Vec<Cadeia>,
+    intercalado: Vec<f32>,
+}
+
+impl CadeiaPorCanal {
+    pub fn nova(cfg: &CadeiaConfig, taxa: f32, canais: usize) -> Self {
+        Self {
+            canais: (0..canais.max(1)).map(|_| Cadeia::nova(cfg, taxa)).collect(),
+            intercalado: Vec::new(),
+        }
+    }
+
+    pub fn canais(&self) -> usize {
+        self.canais.len()
+    }
+
+    /// Latência (em amostras) de cada canal.
+    pub fn latencia(&self) -> usize {
+        self.canais[0].latencia()
+    }
+
+    /// Cauda (em amostras) de cada canal.
+    pub fn cauda(&self) -> usize {
+        self.canais[0].cauda()
+    }
+
+    /// Processa, no lugar, as amostras de um canal.
+    pub fn processar_canal(&mut self, canal: usize, buf: &mut [f32]) {
+        self.canais[canal].processar(buf);
+    }
+
+    /// Processa, no lugar, um bloco intercalado com `canais()` canais.
+    pub fn processar_intercalado(&mut self, buf: &mut [f32]) {
+        let n = self.canais.len();
+        if n == 1 {
+            self.canais[0].processar(buf);
+            return;
+        }
+        let quadros = buf.len() / n;
+        for (c, cadeia) in self.canais.iter_mut().enumerate() {
+            self.intercalado.clear();
+            self.intercalado
+                .extend((0..quadros).map(|q| buf[q * n + c]));
+            cadeia.processar(&mut self.intercalado);
+            for (q, &v) in self.intercalado.iter().enumerate() {
+                buf[q * n + c] = v;
+            }
+        }
     }
 }
 

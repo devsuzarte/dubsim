@@ -20,7 +20,7 @@ pub mod sinais;
 pub mod wav;
 pub mod yin;
 
-pub use cadeia::{Cadeia, CadeiaConfig, EfeitoConfig, TipoEfeito};
+pub use cadeia::{Cadeia, CadeiaConfig, CadeiaPorCanal, EfeitoConfig, TipoEfeito};
 
 /// Processador de áudio mono em blocos, no lugar (in-place).
 pub trait Processador: Send {
