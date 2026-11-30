@@ -4,10 +4,10 @@
 // split_clip; arrastar take → move_take. Quem valida e aplica é o núcleo.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as PE } from "react";
 import { Draggable, InertiaPlugin, gsap, movimentoReduzido } from "../../animacao/gsap";
-import { useEventoNucleo } from "../../estado/contexto";
+import { useNucleo } from "../../estado/contexto";
+import { useQuadroDoRelogio } from "../../estado/relogio";
 import { FormaDeOnda } from "../../componentes/FormaDeOnda";
 import type { Camada, Clipe, Edicao, Projeto, ProjetoAberto, Take } from "../../tipos/projeto";
-import type { Relogio } from "../../tipos/estudio";
 import { COR, corDaCamada, corDoPersonagem } from "../../util/cores";
 import { mmss, passoDaRegua } from "../../util/formato";
 import type { Ferramenta, Intervalo, Selecao } from "./tipos";
@@ -256,14 +256,12 @@ function Cursor({
   const aoPos = useRef(aoPosicionar);
   aoPos.current = aoPosicionar;
 
-  useEventoNucleo<Relogio>(
-    (n, f) => n.aoRelogio(f),
-    (r) => {
-      if (arrastando.current || !ref.current) return;
-      ref.current.style.left = pct(r.posicao_ms, dur);
-      ref.current.dataset.posicao = String(r.posicao_ms);
-    },
-  );
+  // cursor a cada quadro de tela, sem re-render do React (RNF-EXP-08)
+  useQuadroDoRelogio(useNucleo(), (posicaoMs) => {
+    if (arrastando.current || !ref.current) return;
+    ref.current.style.left = pct(posicaoMs, dur);
+    ref.current.dataset.posicao = String(Math.round(posicaoMs));
+  });
 
   useEffect(() => {
     const el = alca.current;

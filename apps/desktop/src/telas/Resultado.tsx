@@ -104,7 +104,7 @@ export function Resultado() {
       navegar({ nome: "estudio", fala });
       return;
     }
-    navegar({ nome: "sala", aba: modo === "mesmo_pc" ? "local" : "lan" });
+    navegar({ nome: "sala", aba: "amigos" });
   }
 
   return (
@@ -257,8 +257,8 @@ export function Resultado() {
           <button type="button" className="botao botao--contorno botao--alto" onClick={() => navegar({ nome: "editor" })} disabled={!p}>
             Ajustar no editor
           </button>
-          <button type="button" className="botao botao--contorno botao--alto" onClick={() => navegar({ nome: "sala", aba: "lan" })}>
-            Jogar com amigos nesta cena
+          <button type="button" className="botao botao--contorno botao--alto" onClick={() => navegar({ nome: "sala", aba: "amigos" })}>
+            Dublar com amigos
           </button>
           <button type="button" className="botao botao--fantasma botao--alto" onClick={() => navegar({ nome: "inicio" })}>
             Voltar ao início

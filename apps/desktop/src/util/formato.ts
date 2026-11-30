@@ -72,7 +72,12 @@ export function mensagemDeErro(erro: unknown): string {
 
 /** Iniciais para avatares: "Jogador 2" -> "J2", "Ana Lima" -> "AL". */
 export function sigla(nome: string): string {
-  const partes = nome.trim().split(/\s+/).filter(Boolean);
+  // só palavras que começam com letra ou número: "Amigo (simulado)" -> "AS", não "A("
+  const partes = nome
+    .trim()
+    .split(/\s+/)
+    .map((p) => p.replace(/^[^\p{L}\p{N}]+/u, ""))
+    .filter(Boolean);
   if (partes.length === 0) return "?";
   if (partes.length === 1) return partes[0]!.slice(0, 2).toUpperCase();
   const [a, b] = [partes[0]!, partes[partes.length - 1]!];

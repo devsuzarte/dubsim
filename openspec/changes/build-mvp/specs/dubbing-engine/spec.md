@@ -1,5 +1,20 @@
 ## MODIFIED Requirements
 
+### Requirement: RF-DUB-04 Reprodução para gravação
+Durante um take, o sistema SHALL reproduzir vídeo e trilha M&E sincronizados e, por padrão, também a voz original da fala em gravação como guia. O Estúdio SHALL ter um botão de ícone para ligar ou desligar essa voz guia, e SHALL recomendar fones de ouvido quando ela estiver ligada. O jogador SHALL poder ouvir o trecho original antes de gravar.
+
+#### Scenario: Voz original ligada por padrão
+- **WHEN** um take é iniciado sem mexer no botão da voz original
+- **THEN** o jogador ouve a trilha M&E e a voz original da fala, com o vídeo sincronizado
+
+#### Scenario: Voz original desligada no take
+- **WHEN** o jogador desliga a voz original e inicia um take
+- **THEN** ouve apenas a trilha M&E e o vídeo sincronizado
+
+#### Scenario: Ensaio com guia
+- **WHEN** o jogador aciona "Ouvir trecho" antes de gravar
+- **THEN** o trecho da fala é reproduzido com a voz original e nada é gravado
+
 ### Requirement: RF-DUB-01 Pacote de cena dublável
 O sistema SHALL abrir cenas compostas por vídeo, trilha de música e efeitos sem vozes (M&E), roteiro de falas (personagem, início, fim e texto) e, opcionalmente, trilha de vozes originais usada como guia. Cada pacote MUST ter identificador e versão. Uma cena SHALL também poder vir de um projeto criado a partir de MP4 importado (RF-DUB-11).
 

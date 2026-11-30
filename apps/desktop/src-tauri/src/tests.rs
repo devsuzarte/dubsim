@@ -195,7 +195,7 @@ fn rf_edt_10_rf_dub_11_rf_prj_09_10_11_importar_gravar_pontuar_exportar() {
     assert_eq!(view.state, SessionState::Recording);
 
     let voz = falar(app.entrada_virtual("j1").unwrap(), 3_500);
-    app.iniciar_gravacao("j1", "fala-1").unwrap();
+    app.iniciar_gravacao("j1", "fala-1", false).unwrap();
     assert!(
         esperar(Duration::from_secs(10), || {
             eventos
@@ -355,7 +355,7 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
     }));
 
     let voz = falar(amigo.entrada_virtual(&id_amigo).unwrap(), 3_500);
-    amigo.iniciar_gravacao(&id_amigo, "fala-1").unwrap();
+    amigo.iniciar_gravacao(&id_amigo, "fala-1", true).unwrap();
     std::thread::sleep(Duration::from_millis(3_200));
     let gravado = amigo.parar_gravacao(&id_amigo).unwrap();
     voz.join().unwrap();

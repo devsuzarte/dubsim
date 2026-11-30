@@ -39,3 +39,13 @@
 - [x] 7.1 Módulo `pacote` em `dubsim-project` (ZIP com `dub.json`, `projeto.json` e mídia; sem gravações por padrão; recusa versão futura e caminhos perigosos); verificar com `tests/pacote.rs` (RF-PRJ-09, RF-PRJ-10)
 - [x] 7.2 Comandos `biblioteca_listar`, `pacote_importar`, `pacote_exportar`, associação de arquivo `.dub` e a sala LAN enviando a cena como `.dub`; verificar com o teste de ponta a ponta e o teste LAN do `src-tauri`
 - [x] 7.3 Interface: "Abrir pacote .dub", "Sua biblioteca", "Exportar pacote .dub" no Editor e no Resultado; verificar com Vitest
+
+## 8. Revisão de uso de 30/11/2026
+
+- [x] 8.1 Versões do Tauri alinhadas (`tauri` 2.12.x no Rust, `@tauri-apps/api` ~2.12.5 e `@tauri-apps/cli` ~2.12.6 no npm); verificar com `npm run tauri dev` sem o erro de versões
+- [x] 8.2 Início só com biblioteca, "Dublar sozinho", "Dublar com amigos" e "Editar cena"; sem card de desafio; verificar com Vitest (RF-EXP-01, RF-EXP-02)
+- [x] 8.3 Editor com vídeo em destaque, ferramentas em ícones (lucide-react), zoom Alt/Ctrl/Shift, divisória das faixas e popups; verificar com Vitest e screenshots (RF-EDT-15, RF-EDT-16)
+- [x] 8.4 Estúdio só de gravação: faixa da fala com onda, ações acima da faixa, progresso em %, voz original ligada por padrão (`MixPurpose::RecordingWithGuide`); verificar com `tests/mixagem.rs` e Vitest (RF-DUB-04, RF-EXP-05)
+- [x] 8.5 Relógio interpolado e correção suave do vídeo; verificar a olho no Windows (RNF-EXP-08)
+- [x] 8.6 "Dublar com amigos" numa sala só (mesmo PC + rede); verificar com Vitest e o teste LAN do `src-tauri` (RF-EXP-07)
+- [ ] 8.7 (Windows) conferir fluidez do vídeo e a voz guia com fones; verificar com `npm run tauri dev`

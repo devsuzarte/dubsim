@@ -66,3 +66,21 @@ O usuário SHALL poder marcar falas na timeline escolhendo personagem, início, 
 #### Scenario: Fala além do vídeo
 - **WHEN** o usuário tenta marcar uma fala que termina depois do fim do vídeo
 - **THEN** a marcação é recusada com a indicação do limite
+
+### Requirement: RF-EDT-15 Zoom, navegação e área das faixas
+O editor SHALL oferecer zoom da timeline (botões e Alt + roda do mouse, entre 1x e 40x), rolagem lateral com Ctrl + roda e vertical com Shift + roda, desfazer e refazer na barra acima das faixas, e uma divisória arrastável que aumenta ou diminui a altura da área das faixas. Play/pausa, voltar/avançar 10 s e o tempo atual SHALL ficar no canto direito dessa barra.
+
+#### Scenario: Zoom para seleção precisa
+- **WHEN** o usuário segura Alt e gira a roda sobre a timeline
+- **THEN** a escala de tempo aumenta ou diminui e o ponto sob o mouse continua visível
+
+#### Scenario: Faixas mais altas
+- **WHEN** o usuário arrasta a divisória entre o vídeo e as faixas para cima
+- **THEN** a área das faixas cresce e o vídeo diminui, mantendo a proporção
+
+### Requirement: RF-EDT-16 Edição em popups
+As ferramentas do editor (selecionar V, cortar C, dividir S, excluir Del, volume G, efeito E) SHALL aparecer como ícones acima das faixas. Propriedades de clipe ou camada, novo personagem e mídia do projeto SHALL abrir em popups, sem painel lateral fixo, para que o vídeo e as faixas ocupem a tela.
+
+#### Scenario: Propriedades do clipe
+- **WHEN** o usuário dá duplo clique num clipe ou usa as ferramentas Volume ou Efeito
+- **THEN** abre um popup com volume do clipe e da camada, efeitos e marcação de fala, fechado por Esc ou pelo X

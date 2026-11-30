@@ -1,40 +1,43 @@
-// Tela 2 · Editor (design Editor.dc.html).
-// Núcleo: aplicarEdicao (split_clip, delete_clip, move_clip, trim_clip, set_clip_gain, add_layer,
-// delete_layer, rename_layer, set_layer_kind, set_layer_volume, set_layer_mute, set_layer_solo,
-// set_layer_effects, add_character, add_line, update_line, delete_line, move_take,
-// set_take_gain, set_take_effects, set_active_take), desfazer, refazer, salvarProjeto,
-// tocar, pausar, posicionar, ouvirTake, formaDeOnda, urlDeMidia, importarMp4,
-// iniciarSessao("sozinho"); evento relogio.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useAcao, useApp, useEventoNucleo } from "../estado/contexto";
-import { abrirSelecao, jogadoresDoModo } from "../estado/sessao";
-import { useIndicadorFlip } from "../animacao/ganchos";
-import { Aviso, BotaoVoltar, Rotulo } from "../componentes/Basicos";
-import { Icone } from "../componentes/Icone";
+// Tela 2 · Editor — revisão de 30/11/2026 (pedido do responsável do produto):
+// - destaque para o vídeo e para as faixas; nada de painéis laterais;
+// - mídia, personagens, propriedades da camada/clipe/fala e exportação abrem em popups;
+// - ferramentas em ícones acima das faixas, com zoom, desfazer/refazer e, à direita,
+//   play/pause, ±10 s e o tempo;
+// - Alt+roda = zoom, Ctrl+roda = rolar para os lados, Shift+roda = rolar para cima e baixo;
+//   a área das faixas pode ser aumentada ou diminuída arrastando a divisória;
+// - o editor termina em "Salvar": gravar é outra tela (Estúdio).
+// Núcleo: aplicarEdicao, desfazer, refazer, salvarProjeto, tocar, pausar, posicionar,
+// ouvirTake, importarMp4, escolherDestino, exportarPacote, exportarMp4, exportarWav.
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as KE, type PointerEvent as PE } from "react";
+import { useAcao, useApp } from "../estado/contexto";
+import { relogioDe, useQuadroDoRelogio } from "../estado/relogio";
+import { Aviso, BotaoVoltar } from "../componentes/Basicos";
+import { Icone, type NomeIcone } from "../componentes/Icone";
+import { Modal } from "../componentes/Modal";
 import { PreviaVideo } from "../componentes/PreviaVideo";
-import type { Edicao, Projeto } from "../tipos/projeto";
-import type { Relogio } from "../tipos/estudio";
+import type { Edicao } from "../tipos/projeto";
 import { codigoDeTempo, fpsDe, mmss } from "../util/formato";
 import { LinhaDoTempo } from "./editor/LinhaDoTempo";
 import { PainelPropriedades } from "./editor/PainelPropriedades";
 import type { Ferramenta, Intervalo, Selecao } from "./editor/tipos";
 
-const FERRAMENTAS: { id: Ferramenta | "dividir" | "excluir"; nome: string; tecla: string; modo: boolean }[] = [
-  { id: "selecionar", nome: "Selecionar", tecla: "V", modo: true },
-  { id: "cortar", nome: "Cortar", tecla: "C", modo: true },
-  { id: "dividir", nome: "Dividir no cursor", tecla: "S", modo: false },
-  { id: "excluir", nome: "Excluir", tecla: "Del", modo: false },
-  { id: "volume", nome: "Volume", tecla: "G", modo: true },
-  { id: "efeito", nome: "Efeito", tecla: "E", modo: true },
+type Acao = Ferramenta | "dividir" | "excluir";
+
+const FERRAMENTAS: { id: Acao; nome: string; tecla: string; icone: NomeIcone; modo: boolean }[] = [
+  { id: "selecionar", nome: "Selecionar", tecla: "V", icone: "selecionar", modo: true },
+  { id: "cortar", nome: "Cortar", tecla: "C", icone: "cortar", modo: true },
+  { id: "dividir", nome: "Dividir no cursor", tecla: "S", icone: "dividir", modo: false },
+  { id: "excluir", nome: "Excluir", tecla: "Del", icone: "excluir", modo: false },
+  { id: "volume", nome: "Volume", tecla: "G", icone: "volume", modo: true },
+  { id: "efeito", nome: "Efeito", tecla: "E", icone: "efeito", modo: true },
 ];
 
-/** Em qual etapa do guia o projeto está (só orienta o usuário; não bloqueia nada). */
-function etapaAtual(p: Projeto): number {
-  const temCamadaDePersonagem = p.layers.some((l) => l.kind.type === "character" && l.clips.length > 0);
-  if (p.characters.length === 0 || !temCamadaDePersonagem) return 2;
-  if (p.lines.length === 0) return 3;
-  return 4;
-}
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 40;
+const FAIXAS_MIN = 160;
+const FAIXAS_PADRAO = 300;
+
+type Popup = null | "propriedades" | "midia" | "personagem" | "exportar";
 
 function emCampoDeTexto(alvo: EventTarget | null): boolean {
   if (!(alvo instanceof HTMLElement)) return false;
@@ -52,22 +55,22 @@ export function Editor() {
   const [zoom, setZoom] = useState(1);
   const [tocando, setTocando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
-  const [novoPersonagem, setNovoPersonagem] = useState<string | null>(null);
+  const [popup, setPopup] = useState<Popup>(null);
+  const [nomePersonagem, setNomePersonagem] = useState("");
   const [incluirGravacoes, setIncluirGravacoes] = useState(false);
-  const posicao = useRef(0);
+  const [alturaFaixas, setAlturaFaixas] = useState(FAIXAS_PADRAO);
+  const faixasRef = useRef<HTMLDivElement | null>(null);
   const tempoRef = useRef<HTMLSpanElement | null>(null);
-  const barraRef = useRef<HTMLDivElement | null>(null);
-  const capturarIndicador = useIndicadorFlip(barraRef, ferramenta);
+  const posicao = useRef(0);
   const fps = fpsDe(aberto?.projeto.video);
+  const relogio = relogioDe(nucleo);
 
-  useEventoNucleo<Relogio>(
-    (n, f) => n.aoRelogio(f),
-    (r) => {
-      posicao.current = r.posicao_ms;
-      if (tempoRef.current) tempoRef.current.textContent = codigoDeTempo(r.posicao_ms, fps);
-      setTocando((t) => (t === r.tocando ? t : r.tocando));
-    },
-  );
+  // tempo e estado de reprodução sem redesenhar a tela a cada quadro
+  useQuadroDoRelogio(nucleo, (ms, t) => {
+    posicao.current = ms;
+    if (tempoRef.current) tempoRef.current.textContent = codigoDeTempo(ms, fps);
+    setTocando((v) => (v === t ? v : t));
+  });
 
   // seleção some se o item deixou de existir (desfazer, exclusão)
   useEffect(() => {
@@ -78,8 +81,11 @@ export function Editor() {
       (selecao.tipo === "camada" && p.layers.some((l) => l.id === selecao.camada)) ||
       (selecao.tipo === "fala" && p.lines.some((l) => l.id === selecao.fala)) ||
       (selecao.tipo === "take" && p.takes.some((t) => t.id === selecao.take));
-    if (!existe) setSelecao(null);
-  }, [aberto, selecao]);
+    if (!existe) {
+      setSelecao(null);
+      if (popup === "propriedades" && !intervalo) setPopup(null);
+    }
+  }, [aberto, selecao, popup, intervalo]);
 
   const editar = useCallback(
     async (e: Edicao): Promise<boolean> => {
@@ -93,17 +99,27 @@ export function Editor() {
 
   const posicionar = useCallback(
     (ms: number) => {
-      posicao.current = ms;
-      if (tempoRef.current) tempoRef.current.textContent = codigoDeTempo(ms, fps);
-      void nucleo.posicionar(Math.round(ms)).catch(() => undefined);
+      const alvo = Math.max(0, Math.min(aberto?.projeto.duration_ms ?? 0, Math.round(ms)));
+      posicao.current = alvo;
+      relogio.definir(alvo);
+      void nucleo.posicionar(alvo).catch(() => undefined);
     },
-    [nucleo, fps],
+    [nucleo, relogio, aberto?.projeto.duration_ms],
   );
 
   const tocarPausar = useCallback(() => {
-    if (tocando) void rodar(() => nucleo.pausar());
+    if (relogio.tocando()) void rodar(() => nucleo.pausar());
     else void rodar(() => nucleo.tocar(Math.round(posicao.current), null));
-  }, [tocando, nucleo, rodar]);
+  }, [nucleo, rodar, relogio]);
+
+  const pular = useCallback(
+    (deltaMs: number) => {
+      const alvo = Math.max(0, posicao.current + deltaMs);
+      if (relogio.tocando()) void rodar(() => nucleo.tocar(Math.round(alvo), null));
+      else posicionar(alvo);
+    },
+    [nucleo, rodar, relogio, posicionar],
+  );
 
   const desfazer = useCallback(async () => {
     const r = await rodar(() => nucleo.desfazer());
@@ -115,7 +131,10 @@ export function Editor() {
   }, [nucleo, rodar, definirProjeto]);
   const salvar = useCallback(async () => {
     const r = await rodar(() => nucleo.salvarProjeto());
-    if (r) definirProjeto(r);
+    if (r) {
+      definirProjeto(r);
+      setAviso("Edição salva.");
+    }
   }, [nucleo, rodar, definirProjeto]);
 
   const dividirNoCursor = useCallback(() => {
@@ -123,25 +142,19 @@ export function Editor() {
     const p = aberto.projeto;
     const at = Math.round(posicao.current);
     const dentro = (k: { start_ms: number; duration_ms: number }) => at > k.start_ms && at < k.start_ms + k.duration_ms;
-    if (selecao?.tipo === "clipe") {
-      const k = p.layers.find((l) => l.id === selecao.camada)?.clips.find((x) => x.id === selecao.clipe);
-      if (!k || !dentro(k)) {
-        setAviso(`O cursor (${mmss(at)}) não está sobre o clipe selecionado.`);
-        return;
-      }
-      void editar({ type: "split_clip", layer: selecao.camada, clip: k.id, at_ms: at });
+    const camada =
+      selecao?.tipo === "clipe" || selecao?.tipo === "camada" ? p.layers.find((l) => l.id === selecao.camada) : undefined;
+    const k =
+      selecao?.tipo === "clipe" ? camada?.clips.find((x) => x.id === selecao.clipe) : camada?.clips.find(dentro);
+    if (!camada || !k) {
+      setAviso("Selecione um clipe (ou uma camada) para dividir no cursor.");
       return;
     }
-    if (selecao?.tipo === "camada") {
-      const k = p.layers.find((l) => l.id === selecao.camada)?.clips.find(dentro);
-      if (!k) {
-        setAviso(`Não há clipe nesta camada em ${mmss(at)}.`);
-        return;
-      }
-      void editar({ type: "split_clip", layer: selecao.camada, clip: k.id, at_ms: at });
+    if (!dentro(k)) {
+      setAviso(`O cursor (${mmss(at)}) não está sobre o clipe selecionado.`);
       return;
     }
-    setAviso("Selecione um clipe ou uma camada para dividir no cursor.");
+    void editar({ type: "split_clip", layer: camada.id, clip: k.id, at_ms: at });
   }, [aberto, selecao, editar]);
 
   const excluir = useCallback(async () => {
@@ -154,10 +167,13 @@ export function Editor() {
     else if (selecao.tipo === "camada") ok = await editar({ type: "delete_layer", layer: selecao.camada });
     else if (selecao.tipo === "fala") ok = await editar({ type: "delete_line", line: selecao.fala });
     else {
-      setAviso("Takes não são excluídos: escolha outro take como ativo na lista ao lado.");
+      setAviso("Takes não são excluídos: escolha outro take como ativo.");
       return;
     }
-    if (ok) setSelecao(null);
+    if (ok) {
+      setSelecao(null);
+      setPopup(null);
+    }
   }, [selecao, editar]);
 
   const empurrar = useCallback(
@@ -180,18 +196,74 @@ export function Editor() {
     [aberto, selecao, editar],
   );
 
-  const escolherFerramenta = useCallback(
-    (f: Ferramenta) => {
-      capturarIndicador();
-      setFerramenta(f);
+  // Seleção pela linha do tempo: camada, fala e take abrem o popup de edição; clipe só é
+  // selecionado (cortar/dividir/excluir), a menos que a ferramenta seja Volume ou Efeito.
+  const selecionar = useCallback(
+    (s: Selecao) => {
+      setSelecao(s);
+      if (!s) return;
+      if (s.tipo !== "clipe" || ferramenta === "volume" || ferramenta === "efeito") {
+        setIntervalo(null);
+        setPopup("propriedades");
+      }
     },
-    [capturarIndicador],
+    [ferramenta],
   );
 
-  // atalhos de teclado (RF-EDT-02, 04, 07; ferramentas do design)
+  const marcarIntervalo = useCallback((i: Intervalo | null) => {
+    setIntervalo(i);
+    if (i) {
+      setSelecao(null);
+      setPopup("propriedades");
+    }
+  }, []);
+
+  const mudarZoom = useCallback((fator: number, ancoraX?: number) => {
+    const area = faixasRef.current?.querySelector<HTMLElement>(".lt__rolagem");
+    setZoom((z) => {
+      const novo = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z * fator));
+      if (area && novo !== z) {
+        // mantém parado o ponto sob o mouse (ou o centro)
+        const r = area.getBoundingClientRect();
+        const x = ancoraX !== undefined ? ancoraX - r.left : r.width / 2;
+        const fracao = (area.scrollLeft + x) / Math.max(1, area.scrollWidth);
+        requestAnimationFrame(() => {
+          area.scrollLeft = fracao * area.scrollWidth - x;
+        });
+      }
+      return novo;
+    });
+  }, []);
+
+  // Alt+roda = zoom; Ctrl+roda = lados; Shift+roda = cima/baixo (listener não passivo para
+  // impedir o zoom da página no Ctrl+roda).
+  useEffect(() => {
+    const el = faixasRef.current;
+    if (!el) return;
+    const aoRolar = (e: WheelEvent) => {
+      const delta = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (e.altKey) {
+        e.preventDefault();
+        mudarZoom(delta < 0 ? 1.2 : 1 / 1.2, e.clientX);
+      } else if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const area = el.querySelector<HTMLElement>(".lt__rolagem");
+        if (area) area.scrollLeft += delta;
+      } else if (e.shiftKey) {
+        e.preventDefault();
+        el.scrollTop += delta;
+      }
+    };
+    el.addEventListener("wheel", aoRolar, { passive: false });
+    return () => el.removeEventListener("wheel", aoRolar);
+  }, [mudarZoom, aberto !== null]);
+
+  const escolherFerramenta = useCallback((f: Ferramenta) => setFerramenta(f), []);
+
+  // atalhos de teclado (fora de popups e campos de texto)
   useEffect(() => {
     const aoTeclar = (e: KeyboardEvent) => {
-      if (emCampoDeTexto(e.target)) return;
+      if (popup || emCampoDeTexto(e.target)) return;
       const ctrl = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
       if (ctrl && k === "z" && !e.shiftKey) {
@@ -213,6 +285,8 @@ export function Editor() {
       else if (k === "g") escolherFerramenta("volume");
       else if (k === "e") escolherFerramenta("efeito");
       else if (k === "s") dividirNoCursor();
+      else if (k === "j") pular(-10_000);
+      else if (k === "l") pular(10_000);
       else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         void excluir();
@@ -226,7 +300,23 @@ export function Editor() {
     };
     window.addEventListener("keydown", aoTeclar);
     return () => window.removeEventListener("keydown", aoTeclar);
-  }, [desfazer, refazer, salvar, tocarPausar, escolherFerramenta, dividirNoCursor, excluir, empurrar]);
+  }, [popup, desfazer, refazer, salvar, tocarPausar, escolherFerramenta, dividirNoCursor, excluir, empurrar, pular]);
+
+  // divisória entre o vídeo e as faixas (arrastar ou setas)
+  const arrastoDivisoria = useRef<{ y: number; h: number } | null>(null);
+  const limitarAltura = (h: number) => Math.max(FAIXAS_MIN, Math.min(window.innerHeight - 260, h));
+  function iniciarDivisoria(e: PE<HTMLDivElement>) {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    arrastoDivisoria.current = { y: e.clientY, h: alturaFaixas };
+  }
+  function moverDivisoria(e: PE<HTMLDivElement>) {
+    const a = arrastoDivisoria.current;
+    if (a) setAlturaFaixas(limitarAltura(a.h + (a.y - e.clientY)));
+  }
+  function teclaDivisoria(e: KE<HTMLDivElement>) {
+    if (e.key === "ArrowUp") setAlturaFaixas((h) => limitarAltura(h + 24));
+    else if (e.key === "ArrowDown") setAlturaFaixas((h) => limitarAltura(h - 24));
+  }
 
   async function criarPersonagem(nome: string) {
     if (!aberto) return;
@@ -235,10 +325,14 @@ export function Editor() {
     if (!r) return;
     definirProjeto(r);
     const novo = r.projeto.characters.find((c) => !antes.has(c.id));
-    if (!novo) return;
-    const r2 = await rodar(() => nucleo.aplicarEdicao({ type: "add_layer", name: novo.name, kind: { type: "character", character: novo.id } }));
-    if (r2) definirProjeto(r2);
-    setNovoPersonagem(null);
+    if (novo) {
+      const r2 = await rodar(() =>
+        nucleo.aplicarEdicao({ type: "add_layer", name: novo.name, kind: { type: "character", character: novo.id } }),
+      );
+      if (r2) definirProjeto(r2);
+    }
+    setNomePersonagem("");
+    setPopup(null);
   }
 
   async function exportarPacote() {
@@ -248,7 +342,18 @@ export function Editor() {
       await nucleo.exportarPacote(destino, incluirGravacoes);
       return true;
     });
-    if (ok) setAviso(`Pacote salvo em ${destino}. Mande para os amigos dublarem.`);
+    if (ok) {
+      setPopup(null);
+      setAviso(`Pacote salvo em ${destino}.`);
+    }
+  }
+
+  async function exportarMidia(extensao: "mp4" | "wav") {
+    const destino = await rodar(() => nucleo.escolherDestino(aberto?.projeto.name ?? "dublagem", extensao));
+    if (!destino) return;
+    await rodar(() => (extensao === "mp4" ? nucleo.exportarMp4(destino) : nucleo.exportarWav(destino)));
+    setPopup(null);
+    setAviso(`Exportando para ${destino}…`);
   }
 
   async function importarOutro() {
@@ -259,21 +364,8 @@ export function Editor() {
       definirProjeto(r);
       setSelecao(null);
       setIntervalo(null);
+      setPopup(null);
     }
-  }
-
-  async function irParaEstudio(fala?: string) {
-    const s = app.sessao;
-    if (s && app.modo && s.scene === aberto?.projeto.id && (s.state === "character_selection" || s.state === "recording")) {
-      navegar({ nome: "estudio", fala });
-      return;
-    }
-    const jogadores = jogadoresDoModo("sozinho", app.perfil);
-    const nova = await rodar(async () => abrirSelecao(nucleo, await nucleo.iniciarSessao("sozinho", jogadores)));
-    if (!nova) return;
-    app.definirSessao(nova);
-    app.definirModo("sozinho", jogadores);
-    navegar({ nome: "estudio", fala });
   }
 
   if (!aberto) {
@@ -285,7 +377,7 @@ export function Editor() {
         </header>
         <main className="vazio">
           <h1 className="titulo-secao">Nenhum projeto aberto</h1>
-          <p className="texto-suave">Importe um vídeo MP4 na tela inicial para começar.</p>
+          <p className="texto-suave">Escolha uma cena na biblioteca ou importe um vídeo MP4 na tela inicial.</p>
           <button type="button" className="botao botao--laranja" onClick={() => navegar({ nome: "inicio" })}>
             Ir para o início
           </button>
@@ -295,167 +387,164 @@ export function Editor() {
   }
 
   const p = aberto.projeto;
-  const etapa = etapaAtual(p);
-  const etapas = ["Importar", "Separar camadas", "Marcar falas", "Jogar"];
+  const tituloPopup =
+    intervalo !== null
+      ? "Marcar fala"
+      : selecao?.tipo === "clipe"
+        ? "Clipe"
+        : selecao?.tipo === "camada"
+          ? "Camada"
+          : selecao?.tipo === "fala"
+            ? "Fala"
+            : selecao?.tipo === "take"
+              ? "Take"
+              : "Propriedades";
 
   return (
-    <div className="tela tela--editor">
-      <header className="topo">
+    <div className="tela tela--editor" style={{ ["--altura-faixas" as string]: `${alturaFaixas}px` }}>
+      <header className="topo topo--editor">
         <BotaoVoltar rotulo="Voltar ao início" aoClicar={() => navegar({ nome: "inicio" })} />
         <span className="topo__titulo">
           {p.name}
           {aberto.alterado && <span className="topo__nao-salvo"> · não salvo</span>}
         </span>
-        <ol aria-label="Etapas" className="etapas">
-          {etapas.map((nome, i) => {
-            const n = i + 1;
-            const feita = n < etapa;
-            const atual = n === etapa;
-            return (
-              <li key={nome} className={`etapa${atual ? " etapa--atual" : ""}`} aria-current={atual ? "step" : undefined}>
-                {n} {nome}
-                {feita ? " ✓" : ""}
-              </li>
-            );
-          })}
-        </ol>
-        <button type="button" className="botao botao--contorno botao--pequeno" onClick={salvar}>
-          Salvar
+        <span className="topo__espaco" />
+        <button type="button" className="icone-botao" aria-label="Exportar" title="Exportar (.dub, MP4, WAV)" onClick={() => setPopup("exportar")}>
+          <Icone nome="baixar" tamanho={18} />
         </button>
-        <button type="button" className="botao botao--claro" onClick={() => irParaEstudio()}>
-          Ir para o estúdio →
+        <button type="button" className="botao botao--laranja botao--pequeno" onClick={salvar} aria-keyshortcuts="Control+S">
+          <Icone nome="salvar" tamanho={16} />
+          Salvar edição
         </button>
       </header>
 
-      <div role="toolbar" aria-label="Ferramentas" className="ferramentas" ref={barraRef}>
-        {FERRAMENTAS.map((t) => {
-          const ativa = t.modo && ferramenta === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              className={`ferramenta${ativa ? " ferramenta--ativa" : ""}`}
-              aria-pressed={t.modo ? ativa : undefined}
-              aria-keyshortcuts={t.tecla === "Del" ? "Delete" : t.tecla}
-              onClick={() => {
-                if (t.id === "dividir") dividirNoCursor();
-                else if (t.id === "excluir") void excluir();
-                else escolherFerramenta(t.id);
-              }}
-            >
-              {ativa && <span className="ferramenta__fundo" data-flip-id="ferramenta-ativa" aria-hidden="true" />}
-              <span className="ferramenta__tecla">{t.tecla}</span>
-              <span className="ferramenta__nome">{t.nome}</span>
-            </button>
-          );
-        })}
-        <span className="ferramentas__espaco" />
-        <div className="zoom" role="group" aria-label="Zoom da linha do tempo">
-          <button type="button" className="botao-icone botao-icone--pequeno" aria-label="Diminuir zoom" onClick={() => setZoom((z) => Math.max(1, z / 1.5))}>
-            −
-          </button>
-          <span className="mono texto-pequeno">{Math.round(zoom * 100)}%</span>
-          <button type="button" className="botao-icone botao-icone--pequeno" aria-label="Aumentar zoom" onClick={() => setZoom((z) => Math.min(12, z * 1.5))}>
-            +
-          </button>
+      <section className="editor__video" aria-label="Vídeo">
+        <PreviaVideo projeto={aberto} rotuloVazio="VÍDEO PRINCIPAL" className="video--editor" />
+        <div className="editor__avisos">
+          <Aviso texto={erro ?? aviso} aoFechar={() => (erro ? setErro(null) : setAviso(null))} />
         </div>
-        <button type="button" className="botao botao--contorno botao--pequeno" onClick={desfazer} disabled={!aberto.pode_desfazer} aria-keyshortcuts="Control+Z">
-          Desfazer
-        </button>
-        <button type="button" className="botao botao--contorno botao--pequeno" onClick={refazer} disabled={!aberto.pode_refazer} aria-keyshortcuts="Control+Y">
-          Refazer
-        </button>
+      </section>
+
+      <div
+        className="divisoria"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Altura das faixas (arraste ou use as setas)"
+        aria-valuenow={alturaFaixas}
+        aria-valuemin={FAIXAS_MIN}
+        tabIndex={0}
+        onPointerDown={iniciarDivisoria}
+        onPointerMove={moverDivisoria}
+        onPointerUp={() => (arrastoDivisoria.current = null)}
+        onKeyDown={teclaDivisoria}
+      >
+        <span className="divisoria__alca" aria-hidden="true" />
       </div>
 
-      <div className="editor__meio">
-        <aside className="editor__midia" aria-label="Mídia">
-          <Rotulo>MÍDIA</Rotulo>
-          <div className="cartao-midia">
-            <div className="cartao-midia__miniatura" aria-hidden="true" />
-            <span className="cartao-midia__nome">{p.video?.file.split("/").pop() ?? "Sem vídeo"}</span>
-            {p.video && (
-              <span className="texto-suave texto-pequeno">
-                {p.video.height}p · {mmss(p.video.duration_ms)}
-              </span>
-            )}
-          </div>
-          <div className="cartao-midia">
-            <span className="cartao-midia__nome">Pacote .dub</span>
-            <span className="texto-suave texto-pequeno">
-              Um arquivo só com o vídeo, as camadas e as falas. É o que você manda para os amigos dublarem.
-            </span>
-            <label className="efeito__linha">
-              <span className="texto-pequeno">Incluir minhas gravações</span>
-              <input
-                type="checkbox"
-                className="interruptor"
-                checked={incluirGravacoes}
-                onChange={(e) => setIncluirGravacoes(e.target.checked)}
-              />
-            </label>
-            <button type="button" className="botao botao--contorno botao--pequeno" onClick={exportarPacote}>
-              Exportar pacote .dub
-            </button>
-          </div>
-          <button type="button" className="botao botao--tracejado" onClick={importarOutro}>
-            + Importar outro MP4
-          </button>
-          <div className="cartao-midia">
-            <span className="cartao-midia__nome">Separar o áudio original</span>
-            <span className="texto-suave texto-pequeno">
-              Corte o áudio nas falas e arraste cada pedaço para a camada do personagem. O que sobra vira o fundo.
-            </span>
-            {novoPersonagem === null ? (
-              <button type="button" className="botao botao--ciano botao--pequeno" onClick={() => setNovoPersonagem("")}>
-                Nova camada de personagem
-              </button>
-            ) : (
-              <form
-                className="form-inline"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (novoPersonagem.trim()) void criarPersonagem(novoPersonagem.trim());
+      <div className="barra-faixas" role="toolbar" aria-label="Ferramentas">
+        <div className="barra-faixas__grupo">
+          {FERRAMENTAS.map((t) => {
+            const ativa = t.modo && ferramenta === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                className={`icone-botao${ativa ? " icone-botao--ativo" : ""}`}
+                aria-pressed={t.modo ? ativa : undefined}
+                aria-label={`${t.nome} (${t.tecla})`}
+                title={`${t.nome} (${t.tecla})`}
+                aria-keyshortcuts={t.tecla === "Del" ? "Delete" : t.tecla}
+                onClick={() => {
+                  if (t.id === "dividir") dividirNoCursor();
+                  else if (t.id === "excluir") void excluir();
+                  else escolherFerramenta(t.id);
                 }}
               >
-                <label className="campo">
-                  <span className="campo__rotulo">Nome do personagem</span>
-                  <input className="entrada" autoFocus value={novoPersonagem} onChange={(e) => setNovoPersonagem(e.target.value)} />
-                </label>
-                <div className="linha-botoes">
-                  <button type="submit" className="botao botao--ciano botao--pequeno">
-                    Criar personagem
-                  </button>
-                  <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => setNovoPersonagem(null)}>
-                    Cancelar
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </aside>
+                <Icone nome={t.icone} tamanho={18} />
+              </button>
+            );
+          })}
+          <span className="barra-faixas__sep" aria-hidden="true" />
+          <button type="button" className="icone-botao" aria-label="Novo personagem" title="Novo personagem" onClick={() => setPopup("personagem")}>
+            <Icone nome="novo-personagem" tamanho={18} />
+          </button>
+          <button type="button" className="icone-botao" aria-label="Mídia do projeto" title="Mídia do projeto" onClick={() => setPopup("midia")}>
+            <Icone nome="midia" tamanho={18} />
+          </button>
+        </div>
 
-        <section className="editor__previa" aria-label="Pré-visualização">
-          <PreviaVideo projeto={aberto} rotuloVazio="V1 · VÍDEO PRINCIPAL" className="video--editor" />
-          <div className="transporte">
-            <button
-              type="button"
-              className="botao-redondo botao-redondo--ciano"
-              aria-label={tocando ? "Pausar" : "Tocar"}
-              aria-keyshortcuts="Space"
-              onClick={tocarPausar}
-            >
-              <Icone nome={tocando ? "pausar" : "tocar"} tamanho={16} />
-            </button>
-            <span className="mono transporte__tempo">
-              <span ref={tempoRef} data-testid="tempo-editor">
-                {codigoDeTempo(posicao.current, fps)}
-              </span>{" "}
-              <span className="texto-suave">/ {codigoDeTempo(p.duration_ms, fps)}</span>
+        <div className="barra-faixas__grupo">
+          <button type="button" className="icone-botao" aria-label="Diminuir zoom" title="Diminuir zoom (Alt + roda)" onClick={() => mudarZoom(1 / 1.5)}>
+            <Icone nome="zoom-menos" tamanho={18} />
+          </button>
+          <span className="mono texto-pequeno barra-faixas__zoom" aria-live="polite">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button type="button" className="icone-botao" aria-label="Aumentar zoom" title="Aumentar zoom (Alt + roda)" onClick={() => mudarZoom(1.5)}>
+            <Icone nome="zoom-mais" tamanho={18} />
+          </button>
+          <span className="barra-faixas__sep" aria-hidden="true" />
+          <button type="button" className="icone-botao" aria-label="Desfazer" title="Desfazer (Ctrl+Z)" onClick={desfazer} disabled={!aberto.pode_desfazer}>
+            <Icone nome="desfazer" tamanho={18} />
+          </button>
+          <button type="button" className="icone-botao" aria-label="Refazer" title="Refazer (Ctrl+Y)" onClick={refazer} disabled={!aberto.pode_refazer}>
+            <Icone nome="refazer" tamanho={18} />
+          </button>
+        </div>
+
+        <div className="barra-faixas__grupo barra-faixas__transporte">
+          <button type="button" className="icone-botao" aria-label="Voltar 10 segundos" title="Voltar 10 s (J)" onClick={() => pular(-10_000)}>
+            <Icone nome="voltar-10" tamanho={18} />
+          </button>
+          <button
+            type="button"
+            className="icone-botao icone-botao--play"
+            aria-label={tocando ? "Pausar" : "Tocar"}
+            title={tocando ? "Pausar (Espaço)" : "Tocar (Espaço)"}
+            aria-keyshortcuts="Space"
+            onClick={tocarPausar}
+          >
+            <Icone nome={tocando ? "pausar" : "tocar"} tamanho={18} />
+          </button>
+          <button type="button" className="icone-botao" aria-label="Avançar 10 segundos" title="Avançar 10 s (L)" onClick={() => pular(10_000)}>
+            <Icone nome="avancar-10" tamanho={18} />
+          </button>
+          <span className="mono barra-faixas__tempo">
+            <span ref={tempoRef} data-testid="tempo-editor">
+              {codigoDeTempo(posicao.current, fps)}
             </span>
-          </div>
-          <Aviso texto={erro ?? aviso} aoFechar={() => (erro ? setErro(null) : setAviso(null))} />
-        </section>
+            <span className="texto-suave"> / {codigoDeTempo(p.duration_ms, fps)}</span>
+          </span>
+        </div>
+      </div>
 
+      <div
+        className="editor__faixas"
+        ref={faixasRef}
+        onDoubleClick={() => selecao?.tipo === "clipe" && setPopup("propriedades")}
+      >
+        <LinhaDoTempo
+          aberto={aberto}
+          ferramenta={ferramenta}
+          selecao={selecao}
+          intervalo={intervalo}
+          zoom={zoom}
+          aoSelecionar={selecionar}
+          aoIntervalo={marcarIntervalo}
+          aoEditar={editar}
+          aoPosicionar={posicionar}
+          aoAviso={setAviso}
+        />
+      </div>
+
+      <Modal
+        titulo={tituloPopup}
+        aberto={popup === "propriedades" && (selecao !== null || intervalo !== null)}
+        aoFechar={() => {
+          setPopup(null);
+          setIntervalo(null);
+        }}
+      >
         <PainelPropriedades
           aberto={aberto}
           selecao={selecao}
@@ -463,24 +552,91 @@ export function Editor() {
           ferramenta={ferramenta}
           aoEditar={editar}
           aoSelecionar={setSelecao}
-          aoLimparIntervalo={() => setIntervalo(null)}
+          aoLimparIntervalo={() => {
+            setIntervalo(null);
+            setPopup(null);
+          }}
           aoOuvirTake={(t) => void rodar(() => nucleo.ouvirTake(t))}
-          aoRegravar={(f) => void irParaEstudio(f)}
         />
-      </div>
+      </Modal>
 
-      <LinhaDoTempo
-        aberto={aberto}
-        ferramenta={ferramenta}
-        selecao={selecao}
-        intervalo={intervalo}
-        zoom={zoom}
-        aoSelecionar={setSelecao}
-        aoIntervalo={setIntervalo}
-        aoEditar={editar}
-        aoPosicionar={posicionar}
-        aoAviso={setAviso}
-      />
+      <Modal titulo="Novo personagem" aberto={popup === "personagem"} aoFechar={() => setPopup(null)} largura="estreita">
+        <form
+          className="form-inline"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (nomePersonagem.trim()) void criarPersonagem(nomePersonagem.trim());
+          }}
+        >
+          <label className="campo">
+            <span className="campo__rotulo">Nome do personagem</span>
+            <input className="entrada" value={nomePersonagem} onChange={(e) => setNomePersonagem(e.target.value)} />
+          </label>
+          <p className="texto-suave texto-pequeno">
+            Cria o personagem e uma camada de áudio para ele. Corte o áudio original nas falas e arraste cada pedaço para
+            essa camada.
+          </p>
+          <div className="linha-botoes">
+            <button type="submit" className="botao botao--laranja botao--pequeno" disabled={!nomePersonagem.trim()}>
+              Criar personagem
+            </button>
+          </div>
+        </form>
+        {p.characters.length > 0 && (
+          <div className="lista-simples">
+            <span className="rotulo">PERSONAGENS DA CENA</span>
+            {p.characters.map((c) => (
+              <span key={c.id} className="texto-pequeno">
+                {c.name} · {p.lines.filter((l) => l.character === c.id).length} falas
+              </span>
+            ))}
+          </div>
+        )}
+      </Modal>
+
+      <Modal titulo="Mídia do projeto" aberto={popup === "midia"} aoFechar={() => setPopup(null)}>
+        <div className="cartao-midia">
+          <span className="cartao-midia__nome">{p.video?.file.split("/").pop() ?? "Sem vídeo"}</span>
+          {p.video && (
+            <span className="texto-suave texto-pequeno">
+              Vídeo {p.video.width}×{p.video.height} · {mmss(p.video.duration_ms)}
+            </span>
+          )}
+        </div>
+        {p.sources.map((s) => (
+          <div key={s.id} className="cartao-midia cartao-midia--linha">
+            <span className="cartao-midia__nome">{s.file.split("/").pop()}</span>
+            <span className="texto-suave texto-pequeno">{mmss(s.duration_ms)}</span>
+          </div>
+        ))}
+        <button type="button" className="botao botao--tracejado" onClick={importarOutro}>
+          <Icone nome="mais" tamanho={16} /> Importar outro MP4 (novo projeto)
+        </button>
+      </Modal>
+
+      <Modal titulo="Exportar" aberto={popup === "exportar"} aoFechar={() => setPopup(null)}>
+        <div className="cartao-midia">
+          <span className="cartao-midia__nome">Pacote .dub</span>
+          <span className="texto-suave texto-pequeno">
+            Um arquivo só com o vídeo, as camadas e as falas. É o que você manda para os amigos dublarem.
+          </span>
+          <label className="efeito__linha">
+            <span className="texto-pequeno">Incluir minhas gravações</span>
+            <input type="checkbox" className="interruptor" checked={incluirGravacoes} onChange={(e) => setIncluirGravacoes(e.target.checked)} />
+          </label>
+          <button type="button" className="botao botao--laranja botao--pequeno" onClick={exportarPacote}>
+            <Icone nome="pacote" tamanho={16} /> Exportar pacote .dub
+          </button>
+        </div>
+        <div className="linha-botoes">
+          <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => void exportarMidia("mp4")} disabled={!p.video}>
+            Vídeo MP4
+          </button>
+          <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => void exportarMidia("wav")}>
+            Áudio WAV
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }

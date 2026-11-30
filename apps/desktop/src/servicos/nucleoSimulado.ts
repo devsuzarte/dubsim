@@ -628,6 +628,14 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     const s = sessao;
     if (!s) throw "Nenhuma sessão em andamento.";
     const v = s.view;
+    if (c.type === "join") {
+      // jogador local a mais no mesmo PC (ou amigo pela rede) entra na sala
+      if (!["lobby", "character_selection"].includes(v.state)) throw "A sala não aceita novos jogadores agora.";
+      if (v.participants.some((p) => p.id === participante)) throw `«${participante}» já está na sala.`;
+      v.participants.push({ id: participante, name: String(c.name ?? participante) });
+      emitirSessao();
+      return clonar(v);
+    }
     if (!v.participants.some((p) => p.id === participante)) throw `«${participante}» não é participante desta sessão.`;
     const ehHost = participante === v.host;
     const so = (...estados: SessionState[]) => {

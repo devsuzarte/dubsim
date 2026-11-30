@@ -249,3 +249,29 @@ fn rf_dub_04_plano_serializa_em_json() {
         serde_json::json!({"type": "recording", "line": "f1"})
     );
 }
+
+#[test]
+fn rf_dub_04_gravacao_com_guia_mantem_a_voz_original_da_fala() {
+    let p = cena_com_takes();
+    let sem = p.mix_plan(MixPurpose::Recording {
+        line: fid("fala-1"),
+    });
+    let com = p.mix_plan(MixPurpose::RecordingWithGuide {
+        line: fid("fala-1"),
+    });
+    let mudo = |plano: &MixPlan| -> u64 {
+        plano
+            .items
+            .iter()
+            .flat_map(|i| i.mute_ranges.iter().map(|(a, b)| b - a))
+            .sum()
+    };
+    assert!(
+        mudo(&com) < mudo(&sem),
+        "com guia, a voz da fala gravada não fica muda"
+    );
+    // o take antigo da própria fala não toca em nenhum dos dois
+    for plano in [&sem, &com] {
+        assert!(itens_da_fonte(plano, "arq-t1").is_empty());
+    }
+}

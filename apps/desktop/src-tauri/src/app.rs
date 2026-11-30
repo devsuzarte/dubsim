@@ -347,8 +347,30 @@ impl App {
         Ok(aberto)
     }
 
+    fn gravando(&self) -> bool {
+        trava(&self.gravacoes)
+            .values()
+            .any(|g| g.fim.as_ref().is_some_and(|h| !h.is_finished()))
+    }
+
+    /// Renderiza a prévia do editor em segundo plano depois de uma edição, para o
+    /// play responder na hora (vídeo e áudio têm prioridade sobre a mixagem).
+    fn pre_renderizar(self: &Arc<Self>) {
+        if trava(&self.motor).is_none() || self.gravando() {
+            return;
+        }
+        let app = self.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(250));
+            if !app.gravando() && !trava(&app.motor).as_ref().is_some_and(|m| m.is_playing()) {
+                let _ = app.carregar_mix(MixPurpose::Editor);
+            }
+        });
+    }
+
     /// Salvamento automático (RF-PRJ-02), chamado depois de cada alteração.
-    fn salvar_automatico(&self) {
+    fn salvar_automatico(self: &Arc<Self>) {
+        self.pre_renderizar();
         let g = trava(&self.projeto);
         if let Some(p) = g.as_ref() {
             if !p.somente_leitura && p.editor.is_dirty() {
@@ -518,6 +540,17 @@ impl App {
 
     /// Renderiza e carrega no motor a mixagem pedida.
     fn carregar_mix(self: &Arc<Self>, finalidade: MixPurpose) -> Resultado<Arc<AudioEngine>> {
+        self.carregar_mix_trecho(finalidade, None)
+    }
+
+    /// Como [`Self::carregar_mix`], mas renderizando só o trecho pedido (gravação e
+    /// ensaio): o resto do buffer fica em silêncio, então a gravação começa sem esperar
+    /// a mixagem da cena inteira.
+    fn carregar_mix_trecho(
+        self: &Arc<Self>,
+        finalidade: MixPurpose,
+        trecho: Option<(Ms, Ms)>,
+    ) -> Resultado<Arc<AudioEngine>> {
         let motor = self.motor()?;
         let editor = matches!(finalidade, MixPurpose::Editor);
         let versao = self.versao_projeto.load(Ordering::SeqCst);
@@ -529,8 +562,19 @@ impl App {
             let p = g.as_ref().ok_or("Nenhum projeto aberto.")?;
             (p.editor.project().mix_plan(finalidade), p.loader.clone())
         };
-        let amostras = dubsim_audio::render(&plano, loader.as_ref(), 0, plano.duration_ms, TAXA)
-            .map_err(|e| e.to_string())?;
+        let amostras = match trecho {
+            None => dubsim_audio::render(&plano, loader.as_ref(), 0, plano.duration_ms, TAXA)
+                .map_err(|e| e.to_string())?,
+            Some((de, ate)) => {
+                let ate = ate.min(plano.duration_ms).max(de);
+                let parte = dubsim_audio::render(&plano, loader.as_ref(), de, ate, TAXA)
+                    .map_err(|e| e.to_string())?;
+                let inicio = (de * TAXA as u64 / 1000) as usize * 2;
+                let mut v = vec![0.0f32; inicio];
+                v.extend_from_slice(&parte);
+                v
+            }
+        };
         motor.load_mix(Arc::new(amostras));
         *trava(&self.mix) = if editor {
             MixCarregada::Editor(versao)
@@ -581,9 +625,12 @@ impl App {
     /// Ensaio: toca a fala com a voz original (RF-DUB-04).
     pub fn ouvir_original(self: &Arc<Self>, fala: &str) -> Resultado<()> {
         let linha = self.fala(fala)?;
-        let motor = self.carregar_mix(MixPurpose::Rehearsal {
-            line: linha.id.clone(),
-        })?;
+        let motor = self.carregar_mix_trecho(
+            MixPurpose::Rehearsal {
+                line: linha.id.clone(),
+            },
+            Some((linha.start_ms.saturating_sub(500), linha.end_ms + 300)),
+        )?;
         motor.play(linha.start_ms.saturating_sub(500), Some(linha.end_ms + 300));
         Ok(())
     }
@@ -645,19 +692,34 @@ impl App {
     // ------------------------------------------------------------------ gravação
 
     /// Grava uma fala: pré-roll com contagem, gravação, pós-roll, nota e take ativo.
-    pub fn iniciar_gravacao(self: &Arc<Self>, participante: &str, fala: &str) -> Resultado<()> {
-        if trava(&self.gravacoes)
-            .values()
-            .any(|g| g.fim.as_ref().is_some_and(|h| !h.is_finished()))
-        {
+    pub fn iniciar_gravacao(
+        self: &Arc<Self>,
+        participante: &str,
+        fala: &str,
+        ouvir_original: bool,
+    ) -> Resultado<()> {
+        if self.gravando() {
             return Err("Já existe uma gravação em andamento.".into());
         }
         let linha = self.fala(fala)?;
         self.sessoes
             .verificar_gravacao(self, participante, &linha)?;
-        let motor = self.carregar_mix(MixPurpose::Recording {
-            line: linha.id.clone(),
-        })?;
+        let finalidade = if ouvir_original {
+            MixPurpose::RecordingWithGuide {
+                line: linha.id.clone(),
+            }
+        } else {
+            MixPurpose::Recording {
+                line: linha.id.clone(),
+            }
+        };
+        let motor = self.carregar_mix_trecho(
+            finalidade,
+            Some((
+                linha.start_ms.saturating_sub(PRE_ROLL_MS),
+                linha.end_ms + POS_ROLL_MS,
+            )),
+        )?;
         let participante_id = ParticipantId::new(participante);
         if !trava(&self.entradas_abertas).contains(participante) {
             let entrada = trava(&self.entradas).get(participante).cloned();

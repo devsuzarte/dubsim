@@ -40,6 +40,10 @@ pub enum MixPurpose {
     Rehearsal { line: LineId },
     /// Sem a voz do personagem da fala (RF-DUB-04).
     Recording { line: LineId },
+    /// Gravação ouvindo a voz original da fala como guia (padrão do Estúdio desde
+    /// 30/11/2026; o jogador desliga o guia com um botão). Os takes da própria fala
+    /// não tocam; as outras falas seguem as regras de `Recording`.
+    RecordingWithGuide { line: LineId },
     /// Takes ativos substituem a voz original.
     Export,
 }
@@ -97,7 +101,9 @@ impl Project {
         // gravação das outras falas e na exportação (decisão da Integração, 29/11/2026).
         if !matches!(purpose, MixPurpose::Rehearsal { .. }) {
             for line in &self.lines {
-                if self.active_take(&line.id).is_some() {
+                let guia =
+                    matches!(&purpose, MixPurpose::RecordingWithGuide { line: r } if r == &line.id);
+                if self.active_take(&line.id).is_some() && !guia {
                     mute_line(&line.id);
                 }
             }
@@ -111,7 +117,9 @@ impl Project {
             let plays = match purpose {
                 MixPurpose::Editor => !layer.muted && (!any_solo || layer.solo),
                 MixPurpose::Export => !layer.muted,
-                MixPurpose::Rehearsal { .. } | MixPurpose::Recording { .. } => true,
+                MixPurpose::Rehearsal { .. }
+                | MixPurpose::Recording { .. }
+                | MixPurpose::RecordingWithGuide { .. } => true,
             };
             if !plays {
                 continue;
@@ -157,7 +165,8 @@ impl Project {
                         })
                 }
                 MixPurpose::Rehearsal { .. } => false,
-                MixPurpose::Recording { line: recorded } => recorded != &line.id,
+                MixPurpose::Recording { line: recorded }
+                | MixPurpose::RecordingWithGuide { line: recorded } => recorded != &line.id,
                 MixPurpose::Export => true,
             };
             if !plays || !self.has_source(&take.source) {

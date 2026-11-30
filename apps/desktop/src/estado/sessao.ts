@@ -65,6 +65,21 @@ export async function comecarGravacao(
 }
 
 /** Pega um personagem para `participante`, incluindo-o de volta se esta tela o excluiu. */
+/**
+ * Dublar sozinho: o jogador fica com todos os personagens (o mesmo microfone grava tudo)
+ * e a gravação já começa — não há escolha de personagem nem sala.
+ */
+export async function prepararSozinho(nucleo: Nucleo, s: SessionView, projeto: Projeto, jogador: string): Promise<SessionView> {
+  let atual = await abrirSelecao(nucleo, s);
+  if (atual.state !== "character_selection") return atual;
+  for (const c of projeto.characters) {
+    if (atual.assignments[c.id] === jogador) continue;
+    atual = await nucleo.comandoSessao(jogador, cmd.pegar(c.id));
+  }
+  if (projeto.characters.length === 0) return atual;
+  return nucleo.comandoSessao(atual.host, cmd.iniciarGravacao());
+}
+
 export async function pegarPersonagem(
   nucleo: Nucleo,
   s: SessionView,

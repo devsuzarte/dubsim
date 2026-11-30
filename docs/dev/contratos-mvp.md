@@ -205,7 +205,7 @@ Nomes em `servicos/nucleo.ts` (`COMANDOS`, `EVENTOS`). Retornos e eventos usam o
 | `sessao_iniciar` | `modo`, `jogadores` | `SessionView` |
 | `sessao_lan_entrar` / `sessao_lan_info` | `codigoOuEndereco`, `nome` / — | `SessionView` / `InfoSalaLan \| null` |
 | `sessao_comando` | `participante`, `comando` | `SessionView` |
-| `gravacao_iniciar` / `gravacao_parar` | `participante`, `fala` / `participante` | — / `TakeGravado` |
+| `gravacao_iniciar` / `gravacao_parar` | `participante`, `fala`, `ouvirOriginal?` (padrão `true`: voz original da fala toca como guia) / `participante` | — / `TakeGravado` |
 | `cena_resultado` | — | `ResultadoCena` |
 | `exportar_mp4` / `exportar_wav` / `exportar_cancelar` | `destino` / `destino` / — | — |
 | `perfil_atual` / `perfis_listar` / `perfil_criar` / `perfil_escolher` | — / — / `nome` / `id` | `Perfil` / `Perfil[]` / `Perfil` / `Perfil` |

@@ -65,7 +65,8 @@ export interface Nucleo {
   comandoSessao(participante: string, comando: ComandoSessao): Promise<SessionView>;
 
   // Gravação
-  iniciarGravacao(participante: string, fala: string): Promise<void>;
+  /** ouvirOriginal: toca a voz original da fala como guia durante o take (padrão: sim). */
+  iniciarGravacao(participante: string, fala: string, ouvirOriginal?: boolean): Promise<void>;
   pararGravacao(participante: string): Promise<TakeGravado>;
   resultadoCena(): Promise<ResultadoCena>;
 
@@ -179,7 +180,8 @@ export function criarNucleoTauri(
     entrarSalaLan: (codigoOuEndereco, nome) => invoke(c.entrarSalaLan, { codigoOuEndereco, nome }),
     infoSalaLan: () => invoke(c.infoSalaLan),
     comandoSessao: (participante, comando) => invoke(c.comandoSessao, { participante, comando }),
-    iniciarGravacao: (participante, fala) => invoke(c.iniciarGravacao, { participante, fala }),
+    iniciarGravacao: (participante, fala, ouvirOriginal = true) =>
+      invoke(c.iniciarGravacao, { participante, fala, ouvirOriginal }),
     pararGravacao: (participante) => invoke(c.pararGravacao, { participante }),
     resultadoCena: () => invoke(c.resultadoCena),
     exportarMp4: (destino) => invoke(c.exportarMp4, { destino }),

@@ -1,12 +1,11 @@
-// Vídeo mudo escravizado ao relógio do núcleo (evento `relogio`, contrato §4).
-// O áudio sai do motor Rust; aqui o <video> só acompanha:
-// - diferença maior que 1 quadro: corrige `currentTime`;
-// - diferença pequena tocando: ajusta `playbackRate` em até ±5 % para alcançar sem salto.
+// Vídeo mudo que acompanha o relógio do núcleo (o áudio sai do motor Rust).
+// Prioridade do vídeo (RNF-EXP-08): enquanto toca, o <video> anda sozinho e só é corrigido
+// de leve — `playbackRate` até ±4 % para diferenças pequenas e salto (`currentTime`) apenas
+// acima de 250 ms. Saltar a cada diferença de um quadro, como antes, travava a imagem.
 import { useRef, useState, type ReactNode } from "react";
-import { useEventoNucleo, useNucleo } from "../estado/contexto";
+import { useNucleo } from "../estado/contexto";
+import { useQuadroDoRelogio } from "../estado/relogio";
 import type { ProjetoAberto } from "../tipos/projeto";
-import type { Relogio } from "../tipos/estudio";
-import { quadroS } from "../util/formato";
 
 interface Props {
   projeto: ProjetoAberto | null;
@@ -15,37 +14,43 @@ interface Props {
   children?: ReactNode;
 }
 
+const SALTO_S = 0.25;
+const CORRECAO_A_CADA_MS = 200;
+
 export function PreviaVideo({ projeto, rotuloVazio = "Sem vídeo", className, children }: Props) {
   const nucleo = useNucleo();
   const ref = useRef<HTMLVideoElement | null>(null);
+  const ultimaCorrecao = useRef(0);
   const [falhou, setFalhou] = useState(false);
   const video = projeto?.projeto.video ?? null;
   const url = projeto && video ? nucleo.urlDeMidia(projeto.pasta, video.file) : "";
-  const quadro = quadroS(video);
 
-  useEventoNucleo<Relogio>(
-    (n, f) => n.aoRelogio(f),
-    (r) => {
-      const el = ref.current;
-      if (!el || !url || falhou) return;
-      const alvo = r.posicao_ms / 1000;
-      const diferenca = alvo - el.currentTime;
-      if (r.tocando) {
-        if (el.paused) void el.play?.()?.catch(() => undefined);
-        if (Math.abs(diferenca) > quadro) {
-          el.currentTime = alvo;
-          el.playbackRate = 1;
-        } else {
-          // diferença menor que 1 quadro: acelera ou freia de leve
-          el.playbackRate = Math.max(0.95, Math.min(1.05, 1 + diferenca * 2));
-        }
-      } else {
-        if (!el.paused) el.pause?.();
-        el.playbackRate = 1;
-        if (Math.abs(diferenca) > quadro / 2) el.currentTime = alvo;
+  useQuadroDoRelogio(nucleo, (posicaoMs, tocando) => {
+    const el = ref.current;
+    if (!el || !url || falhou || el.readyState < 1) return;
+    const alvo = posicaoMs / 1000;
+    const diferenca = alvo - el.currentTime;
+    if (tocando) {
+      if (el.paused) {
+        el.currentTime = alvo;
+        void el.play?.()?.catch(() => undefined);
+        return;
       }
-    },
-  );
+      const agora = performance.now();
+      if (agora - ultimaCorrecao.current < CORRECAO_A_CADA_MS) return;
+      ultimaCorrecao.current = agora;
+      if (Math.abs(diferenca) > SALTO_S) {
+        el.currentTime = alvo;
+        el.playbackRate = 1;
+      } else {
+        el.playbackRate = Math.max(0.96, Math.min(1.04, 1 + diferenca * 0.5));
+      }
+    } else {
+      if (!el.paused) el.pause?.();
+      el.playbackRate = 1;
+      if (Math.abs(diferenca) > 0.02) el.currentTime = alvo;
+    }
+  });
 
   const semVideo = !url || falhou;
   return (

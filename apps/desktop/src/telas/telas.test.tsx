@@ -32,17 +32,20 @@ describe("Início", () => {
     const { nucleo } = montar();
     const espiar = vi.spyOn(nucleo, "biblioteca");
     expect(await screen.findByText("Sua biblioteca")).toBeInTheDocument();
-    expect(await screen.findByText("demo-ponte")).toBeInTheDocument();
+    expect((await screen.findAllByText("demo-ponte")).length).toBeGreaterThan(0);
     expect(espiar).not.toHaveBeenCalled(); // já chamado na montagem, antes do espião
   });
 
-  it("rf_prj_10_abrir_pacote_dub_importa_e_vai_jogar", async () => {
+  it("rf_prj_10_abrir_pacote_dub_importa_para_a_biblioteca", async () => {
     const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
     const importar = vi.spyOn(nucleo, "importarPacote");
     montar(undefined, nucleo);
     fireEvent.click(await screen.findByRole("button", { name: /Abrir pacote \.dub/ }));
     await waitFor(() => expect(importar).toHaveBeenCalledWith("/simulado/Downloads/cena-dos-amigos.dub"));
-    expect(await screen.findByLabelText("Ações")).toBeInTheDocument(); // estúdio
+    // a cena entra na biblioteca já escolhida; dá para dublar sozinho a partir dela
+    fireEvent.click(await screen.findByRole("button", { name: /Dublar sozinho/ }));
+    expect(await screen.findByRole("toolbar", { name: "Ações da gravação" })).toBeInTheDocument(); // estúdio
+    expect(screen.queryByRole("toolbar", { name: "Ferramentas" })).not.toBeInTheDocument(); // sem edição
   });
 
   it("rf_edt_10_importar_mp4_abre_o_editor", async () => {
@@ -82,9 +85,13 @@ describe("Editor", () => {
     const demo = await abrirDemo(nucleo);
     const exportar = vi.spyOn(nucleo, "exportarPacote");
     montar({ nome: "editor" }, nucleo, demo);
+    // a exportação fica escondida num ícone do topo, que abre um popup
+    fireEvent.click(await screen.findByRole("button", { name: /^Exportar$/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Exportar pacote .dub" }));
     await waitFor(() => expect(exportar).toHaveBeenCalledWith(expect.stringMatching(/\.dub$/), false));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Incluir minhas gravações" }));
+    if (!screen.queryByRole("checkbox", { name: "Incluir minhas gravações" }))
+      fireEvent.click(screen.getByRole("button", { name: /^Exportar$/ }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Incluir minhas gravações" }));
     fireEvent.click(screen.getByRole("button", { name: "Exportar pacote .dub" }));
     await waitFor(() => expect(exportar).toHaveBeenLastCalledWith(expect.stringMatching(/\.dub$/), true));
   });
@@ -96,7 +103,7 @@ describe("Sala", () => {
     await abrirDemo(nucleo);
     const comando = vi.spyOn(nucleo, "comandoSessao");
     montar({ nome: "inicio" }, nucleo);
-    fireEvent.click(await screen.findByRole("button", { name: /Mesmo PC/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Dublar com amigos/ }));
     const pegar = await screen.findAllByRole("button", { name: /^(Pegar|Trocar)$/ });
     fireEvent.click(pegar[0]!);
     await waitFor(() =>

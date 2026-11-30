@@ -27,7 +27,8 @@ interface Props {
   aoSelecionar: (s: Selecao) => void;
   aoLimparIntervalo: () => void;
   aoOuvirTake: (take: string) => void;
-  aoRegravar: (fala: string) => void;
+  /** Regravar fica no Estúdio; o editor não leva a ele (edição e dublagem separadas). */
+  aoRegravar?: (fala: string) => void;
 }
 
 function valorDoTipo(kind: TipoCamada): string {
@@ -59,7 +60,7 @@ export function PainelPropriedades(props: Props) {
   const takeSel = selecao?.tipo === "take" ? p.takes.find((t) => t.id === selecao.take) : undefined;
 
   return (
-    <aside className="editor__propriedades" aria-label="Propriedades">
+    <div className="propriedades">
       {!selecao && (
         <>
           <Rotulo>SELEÇÃO</Rotulo>
@@ -158,7 +159,7 @@ export function PainelPropriedades(props: Props) {
       )}
 
       <MarcarFala {...props} projeto={p} />
-    </aside>
+    </div>
   );
 }
 
@@ -230,9 +231,11 @@ function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Pro
           />
         </label>
         <div className="linha-botoes">
-          <button type="button" className="botao botao--ciano botao--pequeno" onClick={() => aoRegravar(fala.id)}>
-            Regravar fala
-          </button>
+          {aoRegravar && (
+            <button type="button" className="botao botao--ciano botao--pequeno" onClick={() => aoRegravar(fala.id)}>
+              Regravar fala
+            </button>
+          )}
           <button
             type="button"
             className="botao botao--perigo botao--pequeno"

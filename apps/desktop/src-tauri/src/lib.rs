@@ -87,7 +87,7 @@ comando!(sessao_lan_info() -> Option<InfoSalaLan> => |a| Ok(a.sessoes.info_lan()
 comando!(sessao_comando(participante: String, comando: Command) -> SessionView => |a| a.sessoes.comando(&a, &participante, comando));
 
 // Gravação e resultado
-comando!(gravacao_iniciar(participante: String, fala: String) -> () => |a| a.iniciar_gravacao(&participante, &fala));
+comando!(gravacao_iniciar(participante: String, fala: String, ouvir_original: Option<bool>) -> () => |a| a.iniciar_gravacao(&participante, &fala, ouvir_original.unwrap_or(true)));
 comando!(gravacao_parar(participante: String) -> TakeGravado => |a| a.parar_gravacao(&participante));
 comando!(cena_resultado() -> ResultadoCena => |a| a.resultado_cena());
 
