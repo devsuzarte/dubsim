@@ -120,6 +120,20 @@ pub fn run() {
                 dados,
             };
             let nucleo = App::new(Arc::new(EmissorTauri(app.handle().clone())), pastas);
+            // Pacote .dub aberto pelo Windows (duplo clique, associação de arquivo, RF-PRJ-10).
+            if let Some(pacote) = std::env::args()
+                .skip(1)
+                .find(|a| a.to_lowercase().ends_with(".dub"))
+            {
+                let n = nucleo.clone();
+                std::thread::spawn(move || {
+                    // espera a janela assinar os eventos antes de abrir o pacote
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    if let Err(e) = n.importar_pacote(Path::new(&pacote)) {
+                        eprintln!("[pacote] {e}");
+                    }
+                });
+            }
             app.manage(nucleo);
             Ok(())
         })

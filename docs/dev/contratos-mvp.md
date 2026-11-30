@@ -195,6 +195,8 @@ Nomes em `servicos/nucleo.ts` (`COMANDOS`, `EVENTOS`). Retornos e eventos usam o
 |---|---|---|
 | `projeto_importar_mp4` | `caminhoMp4` | `ProjetoAberto` (projeto criado em Documentos\Simulador de Dublagem\<nome>) |
 | `projeto_abrir` / `projeto_salvar` / `projeto_recentes` | `pasta` / — / — | `ProjetoAberto` / `ProjetoAberto` / `ProjetoResumo[]` |
+| `biblioteca_listar` | — | `ProjetoResumo[]` (todos os projetos da pasta do app, RF-PRJ-11) |
+| `pacote_importar` / `pacote_exportar` | `caminhoDub` / `destino`, `incluirGravacoes` | `ProjetoAberto` / — (RF-PRJ-09 e 10) |
 | `editor_aplicar` / `editor_desfazer` / `editor_refazer` | `edicao` / — / — | `ProjetoAberto` |
 | `midia_forma_de_onda` | `fonte`, `pontos` | `number[]` |
 | `reproducao_tocar` / `_pausar` / `_posicionar` | `deMs`, `ateMs` / — / `ms` | — |
@@ -219,3 +221,11 @@ gravar no início do pré-roll e para sozinho em `fala.end_ms + 1000` (pós-roll
 
 Vídeo: a interface toca o `<video>` mudo e o escraviza ao evento `relogio` (correção por
 `currentTime` quando a diferença passar de 1 quadro; a V1 mede isso no Windows).
+
+## 5. Pacote de cena `.dub` (30/11/2026)
+
+Arquivo ZIP (`crates/dubsim-project/src/pacote.rs`): `dub.json` (manifesto: `formato`, `versao`,
+`nome`, `projeto_id`, `inclui_gravacoes`, `personagens`, `falas`, `duracao_ms`), `projeto.json` e os
+arquivos de mídia nos mesmos caminhos relativos do projeto. Gravações só com `incluir_gravacoes`.
+Importar cria uma pasta nova em `Documentos\Simulador de Dublagem`. Na LAN, o anfitrião envia a
+cena aos participantes como `cena.dub` (sem gravações). O instalador associa a extensão `.dub` ao app.

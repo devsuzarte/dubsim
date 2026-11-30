@@ -372,3 +372,32 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
         "o take do amigo chegou íntegro ao anfitrião"
     );
 }
+
+/// Os campos do `SessionView` serializado batem com o espelho em `src/tipos/sessao.ts`.
+#[test]
+fn contrato_session_view_campos_do_espelho_ts() {
+    let (h, _) = dubsim_session::HostSession::new(
+        dubsim_domain::SessionId::new("s"),
+        dubsim_domain::Script::demo(),
+        dubsim_domain::ParticipantId::new("j1"),
+        "J1",
+        dubsim_session::SessionConfig::single_player(),
+    );
+    let v = serde_json::to_value(h.view()).unwrap();
+    let mut rust: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+    rust.sort();
+    let ts = include_str!("../../src/tipos/sessao.ts");
+    let ini = ts.find("export interface SessionView").unwrap();
+    let bloco = &ts[ini..ini + ts[ini..].find("\n}").unwrap()];
+    let mut campos: Vec<String> = bloco
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let l = l.trim();
+            (!l.starts_with("/") && !l.starts_with('*') && l.contains(':'))
+                .then(|| l.split(':').next().unwrap().trim().to_string())
+        })
+        .collect();
+    campos.sort();
+    assert_eq!(campos, rust);
+}

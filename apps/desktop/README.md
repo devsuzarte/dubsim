@@ -43,3 +43,34 @@ idiomas do NSIS, e não confirmamos o nome aceito pelo bundler do Tauri. Teste n
 - `npm test`: testes da interface (Vitest).
 - `npm run typecheck`: verificação de tipos.
 - `npm run build`: build da interface (Vite).
+
+## Roteiro de aceitação do MVP no Windows (change `build-mvp`)
+
+Pré-requisito: `scripts\instalar-prerequisitos.ps1` já rodado. Na raiz do repositório:
+
+```powershell
+scripts\baixar-ffmpeg.ps1          # FFmpeg LGPL do sidecar (uma vez)
+scripts\verificar.ps1              # testes + instalador
+cd apps\desktop
+npm install
+npm run tauri dev                  # ou instale target\release\bundle\nsis\*-setup.exe
+```
+
+1. **Importar MP4** (Início → "Importar vídeo MP4"): o Editor abre com o vídeo no topo e a camada "Áudio original".
+2. **Separar camadas** (Editor): "Nova camada de personagem" → crie "Capitã"; com a ferramenta Cortar (C) clique no
+   clipe original no começo e no fim da fala; arraste o pedaço para a camada "Capitã".
+3. **Marcar fala**: arraste na faixa de falas para selecionar o trecho e marque a fala da Capitã com o texto.
+4. **Gravar sozinho**: "Ir para o estúdio" → "Gravar fala 1" (ou Espaço). Confira a contagem 3-2-1, a voz original
+   da Capitã muda durante a fala, o fundo tocando e a nota aparecendo em até 1 s depois.
+5. **Resultado**: "Concluir cena" → nota, XP, desafios. "Exportar MP4 para o PC" → abra o arquivo no app de mídia
+   do Windows e confira imagem e voz sincronizadas.
+6. **Pacote .dub**: "Exportar pacote .dub" → em outro PC (ou depois de apagar o projeto), Início → "Abrir pacote
+   .dub" (ou duplo clique no arquivo, com o app instalado). A cena aparece em "Sua biblioteca".
+7. **Mesmo PC**: dois microfones USB; Início → "Mesmo PC"; cada jogador pega um personagem e escolhe o microfone;
+   J1 grava com Espaço e J2 com Enter.
+8. **LAN (2 PCs na mesma rede)**: PC 1 → "Na rede (LAN)" → "Criar sala com esta cena" (o Windows pode pedir
+   liberação no Firewall: permita em redes privadas). PC 2 → "Na rede (LAN)" → digite o código ou o endereço
+   mostrado. O PC 2 recebe a cena, pega um personagem, o PC 1 começa a gravação; o take do PC 2 aparece no
+   projeto do PC 1.
+
+Anote o que falhar (tela, passo, mensagem) para corrigir.

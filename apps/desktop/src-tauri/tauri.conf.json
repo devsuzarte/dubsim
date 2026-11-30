@@ -54,6 +54,17 @@
     "externalBin": [
       "binaries/ffmpeg",
       "binaries/ffprobe"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "dub"
+        ],
+        "name": "Pacote de dublagem",
+        "description": "Cena do Simulador de Dublagem",
+        "role": "Editor",
+        "mimeType": "application/x-dubsim"
+      }
     ]
   }
 }

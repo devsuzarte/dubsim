@@ -5,7 +5,7 @@
 //! externos em outra taxa e com microfones que o sistema não abre a 48 kHz. Para isso a
 //! interpolação linear basta; ela atenua um pouco os agudos e pode gerar algum
 //! rebatimento (aliasing) acima de ~16 kHz ao reduzir a taxa. Um reamostrador de
-//! qualidade (sinc com janela) fica para depois do MVP **[Avaliação]**.
+//! qualidade (sinc com janela) fica para depois do MVP **\[Avaliação\]**.
 
 use crate::Audio;
 

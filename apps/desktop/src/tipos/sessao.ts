@@ -1,7 +1,7 @@
 // Espelho em TypeScript dos tipos CONTRATO de `dubsim-session` (docs/dev/contratos-fase0.md).
 // Os nomes dos campos seguem o JSON gerado pelo serde no Rust (snake_case).
 // Campos podem ser acrescentados no Rust; os existentes não mudam de nome nem de tipo.
-// O teste `contrato_session_view_campos_do_espelho_ts` em `src-tauri/src/lib.rs`
+// O teste `contrato_session_view_campos_do_espelho_ts` em `src-tauri/src/tests.rs`
 // falha se a lista de campos do Rust deixar de bater com esta.
 
 /** `SessionState` serializado em snake_case (RF-SES-03). */
@@ -30,4 +30,30 @@ export interface SessionView {
   participants: ParticipantView[];
   /** personagem -> participante dono */
   assignments: Record<string, string>;
+  max_participants: number;
+  /** personagens fora da sessão (ficam com a voz original) */
+  excluded: string[];
+  /** participantes que avisaram que terminaram de gravar */
+  finished: string[];
+  /** takes entregues ao anfitrião, com conferência de integridade */
+  takes: TakeEntregue[];
+  consolidation: RelatorioConsolidacao | null;
+  /** número de eventos já aplicados (muda a cada alteração da sessão) */
+  applied_events: number;
+}
+
+/** `DeliveredTake` */
+export interface TakeEntregue {
+  line: string;
+  take: string;
+  participant: string;
+  sha256: string;
+}
+
+/** `ConsolidationReport` (detalhes em crates/dubsim-session/src/event.rs) */
+export interface RelatorioConsolidacao {
+  trigger: string;
+  filled: unknown[];
+  empty: string[];
+  excluded: string[];
 }

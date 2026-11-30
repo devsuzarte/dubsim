@@ -732,6 +732,10 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     return clonar(v);
   };
 
+  /** Pacotes .dub "exportados" (só para conferência nos testes). */
+  const pacotesExportados: { destino: string; incluirGravacoes: boolean }[] = [];
+  (globalThis as { __pacotesSimulados?: typeof pacotesExportados }).__pacotesSimulados = pacotesExportados;
+
   const nucleo: Nucleo = {
     // ---- projeto e editor
     async importarMp4(caminho) {
@@ -773,6 +777,30 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           classificacao: d.classificacao,
           atualizado_em_ms: d.atualizado,
         }));
+    },
+    async biblioteca() {
+      return nucleo.projetosRecentes();
+    },
+    async importarPacote(caminhoDub) {
+      const nomeArquivo = caminhoDub.split(/[\\/]/).pop() ?? "cena.dub";
+      if (!/\.dub$/i.test(nomeArquivo)) throw `O arquivo «${nomeArquivo}» não é um pacote .dub válido.`;
+      const base = nomeArquivo.replace(/\.dub$/i, "");
+      let nome = base;
+      let n = 2;
+      while (documentos.has(`${PASTA_BASE}/${nome}`)) nome = `${base} (${n++})`;
+      const modelo = documentos.get(`${PASTA_BASE}/demo-ponte`) ?? [...documentos.values()][0];
+      const projeto = modelo ? clonar(modelo.projeto) : projetoImportado(novoId("projeto"), nome, 42_000);
+      projeto.name = nome;
+      projeto.takes = [];
+      projeto.active_takes = {};
+      const pasta = registrar(projeto, null, Date.now());
+      atual = documentos.get(pasta)!;
+      relogio.posicao = 0;
+      return aberto(atual);
+    },
+    async exportarPacote(destino, incluirGravacoes) {
+      exigirAberto();
+      pacotesExportados.push({ destino, incluirGravacoes });
     },
     async aplicarEdicao(edicao) {
       const d = exigirAberto();
@@ -870,6 +898,12 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           host: jogadores[0]!.id,
           participants: jogadores.map((j) => ({ id: j.id, name: j.nome })),
           assignments: {},
+          max_participants: 4,
+          excluded: [],
+          finished: [],
+          takes: [],
+          consolidation: null,
+          applied_events: 1,
         },
         modo,
         excluidos: new Set(),
@@ -908,6 +942,12 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
             { id: perfilAtual.id, name: nome },
           ],
           assignments: {},
+          max_participants: 4,
+          excluded: [],
+          finished: [],
+          takes: [],
+          consolidation: null,
+          applied_events: 1,
         },
         modo: "lan_host",
         excluidos: new Set(),
@@ -1051,6 +1091,9 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     // ---- diálogos simulados
     async escolherArquivoMp4() {
       return "/simulado/Vídeos/minha-cena.mp4";
+    },
+    async escolherArquivoDub() {
+      return "/simulado/Downloads/cena-dos-amigos.dub";
     },
     async escolherPastaProjeto() {
       return `${PASTA_BASE}/demo-ponte`;
