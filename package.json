@@ -1,0 +1,11 @@
+{
+  "name": "dubsim",
+  "private": true,
+  "description": "Atalhos para rodar o app a partir da raiz do repositório (o app fica em apps/desktop).",
+  "scripts": {
+    "postinstall": "npm --prefix apps/desktop install",
+    "tauri": "npm --prefix apps/desktop run tauri --",
+    "dev": "npm --prefix apps/desktop run tauri -- dev",
+    "test": "npm --prefix apps/desktop test"
+  }
+}

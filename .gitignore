@@ -16,3 +16,6 @@ spikes/**/out/
 # Sistema
 .DS_Store
 Thumbs.db
+
+# sincronização feita pelo Claude
+.sync/
