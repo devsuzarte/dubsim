@@ -390,14 +390,17 @@ fn rf_lan_16_trocar_cena_zera_a_rodada_e_pede_a_cena_nova() {
 #[test]
 fn rf_lan_16_nova_rodada_volta_para_a_escolha() {
     let mut host = two_players_in(SessionState::Results);
-    let antes = host.view().assignments.clone();
+    assert!(!host.view().assignments.is_empty());
     let ev = ok(&mut host, HOST, Command::NewRound);
     assert_eq!(
         states_from_events(&ev),
         vec![SessionState::CharacterSelection]
     );
     let v = host.view();
-    assert_eq!(v.assignments, antes, "os personagens ficam");
+    assert!(
+        v.assignments.is_empty() && v.excluded.is_empty(),
+        "de volta ao lobby os personagens ficam livres"
+    );
     assert!(v.finished.is_empty() && v.premiere_plays == 0);
 }
 
@@ -481,4 +484,28 @@ fn rf_ses_15_espectador_nao_segura_a_nota_nem_a_gravacao() {
     // o host pode remover o espectador
     ok(&mut host, HOST, Command::Kick { target: p("eva") });
     assert!(host.view().spectators.is_empty());
+}
+
+#[test]
+fn rf_ses_16_no_lobby_cada_um_escolhe_dublar_ou_assistir() {
+    let mut host = two_players_in(SessionState::CharacterSelection);
+    ok(&mut host, ANA, claim("capita"));
+    // Ana passa a assistir: solta o personagem e sai da lista de quem dubla
+    ok(&mut host, ANA, Command::SetRole { spectator: true });
+    let v = host.view();
+    assert!(v.spectators.iter().any(|x| x.id == p(ANA)));
+    assert!(v.participants.iter().all(|x| x.id != p(ANA)));
+    assert!(!v.assignments.values().any(|d| d == &p(ANA)));
+    // volta a dublar: precisa (re)confirmar que tem a cena
+    ok(&mut host, ANA, Command::SetRole { spectator: false });
+    let v = host.view();
+    assert!(v.participants.iter().any(|x| x.id == p(ANA)));
+    assert!(v.scene_status.get(&p(ANA)).is_some_and(|s| !s.ready));
+    // o host sempre dubla
+    let r = rejected(&mut host, HOST, Command::SetRole { spectator: true });
+    assert_eq!(r.code, RejectionCode::HostMustDub);
+    // durante a gravação não dá para trocar
+    let mut gravando = two_players_in(SessionState::Recording);
+    let r = rejected(&mut gravando, ANA, Command::SetRole { spectator: true });
+    assert_eq!(r.code, RejectionCode::InvalidState);
 }

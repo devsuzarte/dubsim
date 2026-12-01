@@ -1,6 +1,6 @@
 // Fluxos das 5 telas sobre o núcleo simulado: a interface envia os comandos certos ao núcleo
 // (contrato servicos/nucleo.ts) e mostra o que ele devolve.
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { criarNucleoSimulado } from "../servicos/nucleoSimulado";
@@ -203,13 +203,21 @@ describe("Sala", () => {
   });
 });
 
+/** Início → popup "Entrar em sala" → código → Entrar. */
+async function entrarPeloPopup(codigo: string) {
+  fireEvent.click(await screen.findByRole("button", { name: /^Entrar em sala$/ }));
+  const dialogo = await screen.findByRole("dialog", { name: "Entrar em sala" });
+  fireEvent.change(within(dialogo).getByPlaceholderText(/ABC234/), { target: { value: codigo } });
+  fireEvent.click(within(dialogo).getByRole("button", { name: /^Entrar$/ }));
+  return dialogo;
+}
+
 describe("Sala · cena da sala (RF-LAN-14..16)", () => {
   it("rf_lan_14_convidado_baixa_a_cena_e_ve_o_status", async () => {
     const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
     const baixar = vi.spyOn(nucleo, "baixarCena");
-    montar({ nome: "sala", aba: "entrar" }, nucleo);
-    fireEvent.change(await screen.findByPlaceholderText(/ABC234/), { target: { value: "ABC234" } });
-    fireEvent.click(screen.getByRole("button", { name: /^Entrar$/ }));
+    montar(undefined, nucleo);
+    await entrarPeloPopup("ABC234");
     // entrou: o elenco já aparece pelo roteiro, mas a cena ainda não está no PC
     expect(await screen.findByText("Sem a cena")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Baixar a cena/ }));
@@ -253,33 +261,48 @@ describe("Perfil", () => {
 });
 
 describe("Rodada 5 · espectador, toasts, biblioteca, perfil e idioma", () => {
-  it("rf_ses_15_espectador_acompanha_e_ve_a_estreia", async () => {
-    const nucleo = criarNucleoSimulado({ escalaTempo: 0.5 });
+  it("rf_ses_16_no_lobby_o_jogador_escolhe_dublar_ou_assistir", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
     const entrar = vi.spyOn(nucleo, "entrarSalaLan");
-    montar({ nome: "sala", aba: "entrar" }, nucleo);
-    fireEvent.change(await screen.findByPlaceholderText(/ABC234/), { target: { value: "ABC234" } });
-    fireEvent.click(screen.getByRole("radio", { name: /Só assistir/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Entrar para assistir/ }));
-    await waitFor(() => expect(entrar).toHaveBeenCalledWith("ABC234", expect.any(String), true));
-    // na sala: acompanha a dublagem, sem pegar personagem nem baixar a cena
-    expect(await screen.findByText("DUBLANDO AGORA")).toBeInTheDocument();
+    const comando = vi.spyOn(nucleo, "comandoSessao");
+    montar(undefined, nucleo);
+    await entrarPeloPopup("ABC234");
+    // o popup não pergunta mais: entra para a sala e escolhe lá
+    await waitFor(() => expect(entrar).toHaveBeenCalledWith("ABC234", expect.any(String)));
+    fireEvent.click(await screen.findByRole("radio", { name: /Assistir/ }));
+    await waitFor(() =>
+      expect(comando.mock.calls.some(([, c]) => c.type === "set_role" && c.spectator === true)).toBe(true),
+    );
+    expect(await screen.findByText("VOCÊ ESTÁ ASSISTINDO")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Pegar$/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Baixar a cena/ })).not.toBeInTheDocument();
-    // todos terminam: a estreia abre para o espectador, sem "Ver resultado"
-    expect(await screen.findByRole("button", { name: "Maximizar vídeo" }, { timeout: 5000 })).toBeInTheDocument();
-    expect(screen.getByText("Espectador")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Ver resultado" })).not.toBeInTheDocument();
+    // e pode voltar a dublar
+    fireEvent.click(screen.getByRole("button", { name: /Quero dublar/ }));
+    await waitFor(() =>
+      expect(comando.mock.calls.some(([, c]) => c.type === "set_role" && c.spectator === false)).toBe(true),
+    );
+    expect((await screen.findAllByRole("button", { name: /^Pegar$/ })).length).toBeGreaterThan(0);
   });
 
   it("erro_do_campo_fica_no_componente_e_aviso_vira_toast", async () => {
     const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
-    montar({ nome: "sala", aba: "entrar" }, nucleo);
-    fireEvent.change(await screen.findByPlaceholderText(/ABC234/), { target: { value: "AB" } });
-    fireEvent.click(screen.getByRole("button", { name: /^Entrar$/ }));
+    montar(undefined, nucleo);
+    const dialogo = await entrarPeloPopup("AB");
     // código curto: o erro aparece embaixo do campo, não num toast
-    const erro = await screen.findByRole("alert");
+    const erro = await within(dialogo).findByRole("alert");
     expect(erro).toHaveTextContent(/código da sala/);
-    expect(screen.getByPlaceholderText(/ABC234/)).toHaveAttribute("aria-invalid", "true");
+    expect(within(dialogo).getByPlaceholderText(/ABC234/)).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("rf_dub_04_trecho_original_toca_ao_chegar_na_fala", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const ouvir = vi.spyOn(nucleo, "ouvirOriginal");
+    const demo = await abrirDemo(nucleo);
+    montar(undefined, nucleo);
+    fireEvent.click(await screen.findByRole("button", { name: /Dublar sozinho/ }));
+    await waitFor(() => expect(ouvir).toHaveBeenCalledWith(demo.projeto.lines[0]!.id));
+    fireEvent.click(screen.getByRole("button", { name: "Próxima fala" }));
+    await waitFor(() => expect(ouvir).toHaveBeenCalledWith(demo.projeto.lines[1]!.id));
   });
 
   it("toast_no_canto_com_titulo_e_descricao", async () => {
@@ -349,7 +372,7 @@ describe("Rodada 5 · espectador, toasts, biblioteca, perfil e idioma", () => {
 describe("Resultado", () => {
   it("rf_lan_16_voltar_ao_lobby_e_sair_da_sala", async () => {
     const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
-    await abrirDemo(nucleo);
+    const demo2 = await abrirDemo(nucleo);
     vi.spyOn(nucleo, "resultadoCena").mockResolvedValue({
       nota: 70,
       classificacao: "B",
@@ -382,6 +405,9 @@ describe("Resultado", () => {
     fireEvent.click(screen.getByRole("button", { name: "Voltar ao lobby" }));
     await waitFor(() => expect(comando.mock.calls.some(([, c]) => c.type === "new_round")).toBe(true));
     expect(await screen.findByText("CÓDIGO DA SALA")).toBeInTheDocument(); // de volta à sala, mesma sala
+    // personagens livres de novo: outros podem dublar ou assistir
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: /^Trocar$/ })).toHaveLength(0));
+    expect(screen.getAllByRole("button", { name: /^Pegar$/ }).length).toBe(demo2.projeto.characters.length);
     fireEvent.click(screen.getByRole("button", { name: "Sair da sala" }));
     await waitFor(() => expect(sair).toHaveBeenCalled());
     expect(await screen.findByText("Sua biblioteca")).toBeInTheDocument();

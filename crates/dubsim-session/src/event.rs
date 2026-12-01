@@ -82,6 +82,11 @@ pub enum Event {
         participant: ParticipantId,
         name: String,
     },
+    /// Alguém trocou de papel no lobby: passou a assistir (`spectator`) ou a dublar.
+    RoleChanged {
+        participant: ParticipantId,
+        spectator: bool,
+    },
     /// Espectador saiu ou foi removido.
     SpectatorLeft {
         participant: ParticipantId,
@@ -156,6 +161,7 @@ impl Event {
             Event::ParticipantLeft { .. } => "participant_left",
             Event::SpectatorJoined { .. } => "spectator_joined",
             Event::SpectatorLeft { .. } => "spectator_left",
+            Event::RoleChanged { .. } => "role_changed",
             Event::StateChanged { .. } => "state_changed",
             Event::CharacterAssigned { .. } => "character_assigned",
             Event::CharacterReleased { .. } => "character_released",

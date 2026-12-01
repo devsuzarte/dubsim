@@ -3598,18 +3598,18 @@ input[type="range"] {
   background: var(--laranja);
   color: var(--sobre-destaque);
 }
-.interruptor {
+.chave-aparencia {
   display: flex;
   align-items: center;
   gap: 0.75rem;
   cursor: pointer;
 }
-.interruptor input {
+.chave-aparencia input {
   position: absolute;
   opacity: 0;
   pointer-events: none;
 }
-.interruptor__trilho {
+.chave-aparencia__trilho {
   flex: none;
   position: relative;
   width: 2.5rem;
@@ -3618,7 +3618,7 @@ input[type="range"] {
   background: var(--apagado);
   transition: background 0.15s;
 }
-.interruptor__trilho::after {
+.chave-aparencia__trilho::after {
   content: "";
   position: absolute;
   top: 0.1875rem;
@@ -3629,17 +3629,17 @@ input[type="range"] {
   background: var(--texto);
   transition: transform 0.15s;
 }
-.interruptor input:checked + .interruptor__trilho {
+.chave-aparencia input:checked + .chave-aparencia__trilho {
   background: var(--laranja);
 }
-.interruptor input:checked + .interruptor__trilho::after {
+.chave-aparencia input:checked + .chave-aparencia__trilho::after {
   transform: translateX(1.125rem);
 }
-.interruptor input:focus-visible + .interruptor__trilho {
+.chave-aparencia input:focus-visible + .chave-aparencia__trilho {
   outline: 2px solid var(--ciano);
   outline-offset: 2px;
 }
-.interruptor__ajuda {
+.chave-aparencia__ajuda {
   display: block;
 }
 .linha-botoes--fim {
@@ -3901,4 +3901,84 @@ input[type="range"] {
   height: 1.75rem;
   min-width: 0;
   min-height: 0;
+}
+
+/* ---------- rodada 6: sala sem cabeçalho, capa da cena e papel no lobby ---------- */
+.chave-aparencia {
+  position: relative;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--borda);
+  background: var(--sup2);
+}
+.chave-aparencia > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+.perfil-edicao__topo {
+  grid-template-columns: auto minmax(0, 1fr) minmax(12rem, 1.2fr);
+}
+@media (max-width: 720px) {
+  .perfil-edicao__topo {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .perfil-edicao__nome {
+    grid-column: 1 / -1;
+  }
+}
+.tela--sala .sala {
+  width: 100%;
+  max-width: 76rem;
+  margin: 0 auto;
+}
+.sala__topo {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.sala__topo-titulo {
+  margin: 0;
+  font-family: var(--fonte-titulo);
+  font-size: 1.375rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.sala__cena {
+  justify-content: flex-start;
+}
+.sala__cena-acoes {
+  margin-left: auto;
+}
+.sala__cena-capa {
+  flex: none;
+  position: relative;
+  width: 8.5rem;
+  aspect-ratio: 16 / 9;
+  border-radius: 0.625rem;
+  overflow: hidden;
+  background: linear-gradient(135deg, var(--sup3), var(--apagado));
+  color: var(--suave);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sala__cena-capa img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.alternancia--cheia {
+  width: 100%;
+}
+.alternancia--cheia .alternancia__opcao {
+  flex: 1;
+  justify-content: center;
+  min-height: 2rem;
+}
+.sala__espectador-acao {
+  margin-left: auto;
 }

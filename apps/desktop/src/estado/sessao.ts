@@ -19,6 +19,9 @@ export const cmd = {
   concluirRevisao: (): ComandoSessao => ({ type: "conclude_review" }),
   tocarEstreia: (): ComandoSessao => ({ type: "play_premiere" }),
   verResultado: (): ComandoSessao => ({ type: "ready_for_results" }),
+  /** no lobby: dublar (false) ou só assistir (true) */
+  papel: (espectador: boolean): ComandoSessao => ({ type: "set_role", spectator: espectador }),
+  novaRodada: (): ComandoSessao => ({ type: "new_round" }),
 };
 
 const excluidos = new Map<string, Set<string>>();
@@ -59,7 +62,7 @@ export async function comecarGravacao(
   let atual = await abrirSelecao(nucleo, s);
   if (atual.state !== "character_selection") return atual;
   for (const c of projeto.characters) {
-    if (atual.assignments[c.id] || excluidosPorMim.has(c.id)) continue;
+    if (atual.assignments[c.id] || atual.excluded.includes(c.id)) continue;
     atual = await nucleo.comandoSessao(atual.host, cmd.excluir(c.id));
     excluidosPorMim.add(c.id);
   }
@@ -90,7 +93,7 @@ export async function pegarPersonagem(
   excluidosPorMim: Set<string>,
 ): Promise<SessionView> {
   let atual = await abrirSelecao(nucleo, s);
-  if (excluidosPorMim.has(personagem)) {
+  if (atual.excluded.includes(personagem)) {
     atual = await nucleo.comandoSessao(atual.host, cmd.incluir(personagem));
     excluidosPorMim.delete(personagem);
   }

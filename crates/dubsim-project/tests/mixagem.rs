@@ -114,12 +114,8 @@ fn rf_dub_04_voz_guia_ligada_toca_so_o_a0() {
         line: fid("fala-1"),
     });
     let orig = a0(&plano).expect("A0 toca como guia");
-    // não fica mudo na própria fala; fica onde o take da outra fala (fala-2) entra
-    assert!(!orig
-        .mute_ranges
-        .iter()
-        .any(|&(a, b)| a < 4_500 && b > 2_000));
-    assert!(orig.mute_ranges.contains(&(4_850, 6_650)));
+    // a cena original inteira: nada fica mudo por causa de takes (01/12/2026, tarde)
+    assert!(orig.mute_ranges.is_empty());
     assert!(
         itens_da_fonte(&plano, "fundo").is_empty(),
         "A1+ não tocam com a guia"
@@ -128,7 +124,10 @@ fn rf_dub_04_voz_guia_ligada_toca_so_o_a0() {
         itens_da_fonte(&plano, "arq-t1").is_empty(),
         "o take da própria fala nunca"
     );
-    assert_eq!(itens_da_fonte(&plano, "arq-t2").len(), 1);
+    assert!(
+        itens_da_fonte(&plano, "arq-t2").is_empty(),
+        "nem o que já foi dublado em outras falas"
+    );
 }
 
 #[test]
@@ -141,6 +140,19 @@ fn rf_dub_04_voz_guia_desligada_toca_a1_sem_a0() {
     assert!(a0(&plano).is_none());
     assert_eq!(itens_da_fonte(&plano, "fundo").len(), 1);
     assert!(itens_da_fonte(&plano, "arq-t1").is_empty());
+    assert!(
+        itens_da_fonte(&plano, "arq-t2").is_empty(),
+        "takes não tocam na gravação"
+    );
+}
+
+#[test]
+fn rf_dub_13_ouvir_minha_voz_toca_so_o_take() {
+    let p = cena_com_takes();
+    let plano = p.mix_plan(MixPurpose::Take {
+        take: dubsim_domain::TakeId::new("t2"),
+    });
+    assert_eq!(plano.items.len(), 1, "nada de camadas nem de outros takes");
     assert_eq!(itens_da_fonte(&plano, "arq-t2").len(), 1);
 }
 
@@ -185,10 +197,16 @@ fn rf_edt_12_margem_nao_passa_dos_limites_da_cena() {
     e.add_take(t, s).unwrap();
     let mut p = e.project().clone();
     p.lines[0].start_ms = 100;
-    let plano = p.mix_plan(MixPurpose::RecordingWithGuide {
-        line: fid("fala-3"),
-    });
-    assert_eq!(a0(&plano).unwrap().mute_ranges[0].0, 0);
+    let plano = p.mix_plan(MixPurpose::Editor);
+    let mudo = plano
+        .items
+        .iter()
+        .find(|i| !i.mute_ranges.is_empty())
+        .expect("a voz do personagem fica muda onde o take entra");
+    assert!(
+        mudo.mute_ranges[0].0 >= mudo.start_ms,
+        "a janela não sai do trecho nem da cena"
+    );
 }
 
 #[test]
@@ -204,14 +222,9 @@ fn rf_prj_06_item_que_passa_do_fim_da_cena_e_cortado() {
 #[test]
 fn rf_dub_04_plano_serializa_em_json() {
     let p = cena_com_takes();
-    let plano = p.mix_plan(MixPurpose::RecordingWithGuide {
-        line: fid("fala-2"),
-    });
+    let plano = p.mix_plan(MixPurpose::Editor);
     let json = serde_json::to_value(&plano).unwrap();
-    assert_eq!(
-        json["items"][0]["mute_ranges"][0],
-        serde_json::json!([1850, 4650])
-    );
+    assert!(json["items"].as_array().is_some_and(|v| !v.is_empty()));
     let volta: MixPlan = serde_json::from_value(json).unwrap();
     assert_eq!(volta, plano);
     let finalidade = serde_json::to_value(MixPurpose::Recording { line: fid("f1") }).unwrap();

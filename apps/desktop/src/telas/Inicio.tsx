@@ -17,6 +17,7 @@ import { useEscolherImagem } from "../componentes/EscolherImagem";
 import { Icone, type NomeIcone } from "../componentes/Icone";
 import { Modal } from "../componentes/Modal";
 import { PerfilAparencia } from "../componentes/PerfilAparencia";
+import { EntrarEmSala } from "../componentes/EntrarEmSala";
 import { tr, trn } from "../i18n";
 import type { ProjetoAberto, ProjetoResumo } from "../tipos/projeto";
 import { COR, corDaClassificacao } from "../util/cores";
@@ -54,6 +55,7 @@ export function Inicio() {
   const [erroRenomear, setErroRenomear] = useState<string | null>(null);
   const [remover, setRemover] = useState<ProjetoResumo | null>(null);
   const [perfilAberto, setPerfilAberto] = useState(false);
+  const [entrarAberto, setEntrarAberto] = useState(false);
   const [visao, setVisao] = useState<Visao>(visaoSalva);
   const { escolher: escolherImagem, seletor } = useEscolherImagem();
   const titulo = useRef<HTMLHeadingElement | null>(null);
@@ -415,7 +417,7 @@ export function Inicio() {
                   <button
                     type="button"
                     className="modo modo--entrar modo--compacto"
-                    onClick={() => navegar({ nome: "sala", aba: "entrar" })}
+                    onClick={() => setEntrarAberto(true)}
                     disabled={ocupado}
                     title={tr("Entrar na sala de um amigo (para dublar ou só assistir)")}
                   >
@@ -531,6 +533,7 @@ export function Inicio() {
       </Modal>
 
       <PerfilAparencia aberto={perfilAberto} aoFechar={() => setPerfilAberto(false)} />
+      <EntrarEmSala aberto={entrarAberto} aoFechar={() => setEntrarAberto(false)} />
     </div>
   );
 }

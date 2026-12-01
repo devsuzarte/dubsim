@@ -10,11 +10,11 @@
 //! - `Editor` (estreia e nota) e `Export`: sem a `Original`; as outras camadas
 //!   (respeitando mudo; `Editor` também solo) e os takes ativos. Camada de personagem
 //!   antiga fica muda na janela das falas com take, com margem de [`MUTE_MARGIN_MS`].
-//! - `Rehearsal` e `RecordingWithGuide` (voz guia ligada): só a `Original`, que fica
-//!   muda nas janelas das outras falas com take; os takes das outras falas tocam. Sem
-//!   camada `Original` no projeto, tocam todas as camadas.
-//! - `Recording` (voz guia desligada): as camadas sem a `Original` e os takes das
-//!   outras falas; o take da própria fala nunca toca.
+//! - `Rehearsal` e `RecordingWithGuide` (voz guia ligada): só a `Original`, inteira
+//!   (revisão de 01/12/2026, tarde: na gravação e na regravação o jogador ouve a cena
+//!   original, nunca o que já foi dublado). Sem camada `Original`, tocam todas as camadas.
+//! - `Recording` (voz guia desligada): as camadas sem a `Original`; nenhum take toca.
+//! - `Take`: só o take pedido ("Ouvir minha voz"), sem camadas e sem outros takes.
 //!
 //! Itens que passam do fim da cena são cortados no fim; itens que começam depois do
 //! fim, ou cujo arquivo não está no projeto, ficam fora do plano (`validate` acusa o
@@ -22,7 +22,7 @@
 
 use std::collections::BTreeMap;
 
-use dubsim_domain::{CharacterId, LineId, Ms};
+use dubsim_domain::{CharacterId, LineId, Ms, TakeId};
 use dubsim_effects::CadeiaConfig;
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +50,8 @@ pub enum MixPurpose {
     RecordingWithGuide { line: LineId },
     /// Takes ativos substituem a voz original.
     Export,
+    /// Só este take ("Ouvir minha voz"): nenhuma camada e nenhum outro take.
+    Take { take: TakeId },
 }
 
 /// Plano de mixagem da cena inteira.
@@ -105,13 +107,11 @@ impl Project {
                 original_windows.push(w);
             }
         };
-        // Fala com take ativo: o take substitui a voz original na prévia do editor, na
-        // gravação das outras falas e na exportação (decisão da Integração, 29/11/2026).
-        if !matches!(purpose, MixPurpose::Rehearsal { .. } | MixPurpose::Scene) {
+        // Fala com take ativo: o take substitui a voz original na estreia e na exportação.
+        // Na gravação e no ensaio os takes não tocam (o jogador ouve a cena original).
+        if matches!(purpose, MixPurpose::Editor | MixPurpose::Export) {
             for line in &self.lines {
-                let guia =
-                    matches!(&purpose, MixPurpose::RecordingWithGuide { line: r } if r == &line.id);
-                if self.active_take(&line.id).is_some() && !guia {
+                if self.active_take(&line.id).is_some() {
                     mute_line(&line.id);
                 }
             }
@@ -131,6 +131,7 @@ impl Project {
                     original || !has_original
                 }
                 MixPurpose::Recording { .. } => !original,
+                MixPurpose::Take { .. } => false,
             };
             if !plays {
                 continue;
@@ -175,9 +176,11 @@ impl Project {
                                 && matches!(&l.kind, LayerKind::Character { character } if character == &line.character)
                         })
                 }
-                MixPurpose::Rehearsal { .. } | MixPurpose::Scene => false,
-                MixPurpose::Recording { line: recorded }
-                | MixPurpose::RecordingWithGuide { line: recorded } => recorded != &line.id,
+                MixPurpose::Rehearsal { .. }
+                | MixPurpose::Scene
+                | MixPurpose::Recording { .. }
+                | MixPurpose::RecordingWithGuide { .. }
+                | MixPurpose::Take { .. } => false,
                 MixPurpose::Export => true,
             };
             if !plays || !self.has_source(&take.source) {
@@ -193,6 +196,25 @@ impl Project {
                 &[],
             ) {
                 items.push(item);
+            }
+        }
+
+        // "Ouvir minha voz": o take pedido, mesmo que não seja o ativo
+        if let MixPurpose::Take { take } = &purpose {
+            if let Some(t) = self.takes.iter().find(|t| &t.id == take) {
+                if self.has_source(&t.source) {
+                    if let Some(item) = self.item(
+                        &t.source,
+                        t.trim_in_ms,
+                        t.start_ms.saturating_add(t.trim_in_ms),
+                        t.duration_ms,
+                        t.gain_db,
+                        non_empty(&t.effects).into_iter().collect(),
+                        &[],
+                    ) {
+                        items.push(item);
+                    }
+                }
             }
         }
 

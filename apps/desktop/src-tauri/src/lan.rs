@@ -222,9 +222,20 @@ impl HostLan {
                 app.nova_rodada()?;
             }
         }
+        let voltou_a_dublar = matches!(cmd, Command::SetRole { spectator: false });
         comando_no_host(&mut trava(&self.sessao), de, cmd)?;
         if entrou {
             trava(&self.locais).insert(de.clone());
+        }
+        if voltou_a_dublar {
+            // jogador deste PC: a cena já está aqui
+            let _ = trava(&self.sessao).handle(
+                de,
+                Command::SceneStatus {
+                    ready: true,
+                    progress: 100,
+                },
+            );
         }
         self.descarregar();
         Ok(())
@@ -652,8 +663,11 @@ impl ClienteLan {
         self.info.clone()
     }
 
+    /// Se este PC está assistindo agora (escolha no lobby ou entrada como espectador).
     pub fn espectador(&self) -> bool {
-        self.espectador
+        self.view()
+            .map(|v| v.spectators.iter().any(|x| x.id == self.id))
+            .unwrap_or(self.espectador)
     }
 
     pub fn view(&self) -> Option<SessionView> {
@@ -881,8 +895,10 @@ impl ClienteLan {
     /// biblioteca e avisa o anfitrião que tem a cena; se não tem, avisa que falta baixar.
     fn preparar_cena(&self, v: &SessionView) {
         use dubsim_session::SessionState as S;
-        if self.espectador {
-            // espectador não baixa a cena: recebe a cena dublada na estreia
+        if v.spectators.iter().any(|x| x.id == self.id) {
+            // espectador não baixa a cena: recebe a cena dublada na estreia; se voltar a
+            // dublar, a cena é conferida de novo
+            *trava(&self.cena_preparada) = None;
             return;
         }
         let anterior = trava(&self.ultimo_estado).replace(v.state);

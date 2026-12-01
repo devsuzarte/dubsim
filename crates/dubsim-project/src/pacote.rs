@@ -116,6 +116,9 @@ pub fn arquivos_do_projeto(p: &Project) -> Vec<String> {
     v.into_iter().collect()
 }
 
+/// Capas aceitas na pasta da cena (RF-PRJ-14); vão no pacote se existirem.
+const CAPAS: [&str; 5] = ["capa.png", "capa.jpg", "capa.jpeg", "capa.webp", "capa.gif"];
+
 /// RF-PRJ-09: grava o pacote `.dub` do projeto da pasta `dir` em `destino`
 /// (arquivo temporário + rename).
 pub fn exportar_pacote(
@@ -163,6 +166,13 @@ pub fn exportar_pacote(
             let seguro = relativo_seguro(a).expect("verificado acima");
             let origem = dir.join(&seguro);
             zip.start_file(seguro.as_str(), midia).map_err(z)?;
+            let mut f = fs::File::open(&origem).map_err(io_err(&origem))?;
+            io::copy(&mut f, &mut zip).map_err(io_err(&origem))?;
+        }
+        // a capa escolhida (opcional) vai junto
+        if let Some(capa) = CAPAS.iter().find(|c| dir.join(c).is_file()) {
+            let origem = dir.join(capa);
+            zip.start_file(*capa, midia).map_err(z)?;
             let mut f = fs::File::open(&origem).map_err(io_err(&origem))?;
             io::copy(&mut f, &mut zip).map_err(io_err(&origem))?;
         }
@@ -243,6 +253,15 @@ pub fn importar_pacote(pacote: &Path, destino: &Path) -> Result<Project, PacoteE
             let mut saida = fs::File::create(&alvo).map_err(io_err(&alvo))?;
             io::copy(&mut e, &mut saida).map_err(io_err(&alvo))?;
             saida.sync_all().map_err(io_err(&alvo))?;
+        }
+        // capa (opcional): pacotes antigos não têm
+        for capa in CAPAS {
+            if let Ok(mut e) = zip.by_name(capa) {
+                let alvo = destino.join(capa);
+                let mut saida = fs::File::create(&alvo).map_err(io_err(&alvo))?;
+                io::copy(&mut e, &mut saida).map_err(io_err(&alvo))?;
+                break;
+            }
         }
         Ok(projeto)
     })();

@@ -212,6 +212,19 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
     };
   }, [ocupado]);
 
+  // Ao chegar numa fala (ao entrar ou trocar), o trecho original toca sozinho para o
+  // jogador ouvir antes de dublar.
+  const falaOuvida = useRef<string | null>(null);
+  useEffect(() => {
+    if (!fala || ocupado || falaOuvida.current === fala.id) return;
+    const id = fala.id;
+    const t = setTimeout(() => {
+      falaOuvida.current = id;
+      void nucleo.ouvirOriginal(id).catch(() => undefined);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [fala, ocupado, nucleo]);
+
   const irPara = useCallback(
     (novo: number) => {
       const f = minhas[novo];

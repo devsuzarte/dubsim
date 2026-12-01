@@ -148,16 +148,16 @@ export function PerfilAparencia({ aberto, aoFechar }: { aberto: boolean; aoFecha
               </div>
             </div>
 
-            <label className="interruptor">
+            <label className="chave-aparencia">
               <input
                 type="checkbox"
                 checked={usuario.usar_sistema}
                 onChange={(e) => mudarUsuario({ usar_sistema: e.target.checked, aparencia: usuario.aparencia })}
               />
-              <span className="interruptor__trilho" aria-hidden="true" />
+              <span className="chave-aparencia__trilho" aria-hidden="true" />
               <span>
                 <span className="negrito">{tr("Usar a aparência do sistema")}</span>
-                <span className="texto-suave texto-mini interruptor__ajuda">
+                <span className="texto-suave texto-mini chave-aparencia__ajuda">
                   {tr("Desligue para ter cores, fundo e idioma só seus neste perfil.")}
                 </span>
               </span>

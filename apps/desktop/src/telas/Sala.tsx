@@ -10,10 +10,11 @@
 // Núcleo: iniciarSessao("lan_host"), entrarSalaLan, infoSalaLan, comandoSessao
 // (join, claim/release, start_recording), listarDispositivos, escolherEntrada.
 import { useEffect, useRef, useState } from "react";
+import { useAparencia } from "../estado/aparencia";
 import { useAcao, useApp, useEventoNucleo } from "../estado/contexto";
-import { abrirSelecao, cmd, comecarGravacao, excluidosDaSessao, jogadoresDoModo, participanteLocalLan, pegarPersonagem } from "../estado/sessao";
+import { abrirSelecao, cmd, comecarGravacao, excluidosDaSessao, jogadoresDoModo, pegarPersonagem } from "../estado/sessao";
 import { useEntradaEscalonada, useTituloRevelado } from "../animacao/ganchos";
-import { BotaoVoltar, ErroNoCampo } from "../componentes/Basicos";
+import { BotaoVoltar } from "../componentes/Basicos";
 import { avisar } from "../util/notificar";
 import { tr } from "../i18n";
 import { Avatar } from "../componentes/Avatar";
@@ -23,7 +24,7 @@ import { MedidorMic } from "../componentes/MedidorMic";
 import type { Dispositivos, InfoSalaLan, JogadorLocal } from "../tipos/estudio";
 import type { ProjetoResumo } from "../tipos/projeto";
 import { corDoJogador, corDoPersonagem } from "../util/cores";
-import { mensagemDeErro, mmss, sigla } from "../util/formato";
+import { mmss, sigla } from "../util/formato";
 
 const PROTOCOLO = 1;
 
@@ -31,13 +32,11 @@ export function Sala() {
   const app = useApp();
   const { nucleo, tela, navegar, projeto, sessao, modo, locais, perfil, definirSessao, definirModo } = app;
   const aba = tela.nome === "sala" ? tela.aba : "amigos";
+  const { urlDaImagem } = useAparencia();
   const { rodar, ocupado } = useAcao();
   const [info, setInfo] = useState<InfoSalaLan | null>(null);
   const [dispositivos, setDispositivos] = useState<Dispositivos | null>(null);
   const [entradas, setEntradas] = useState<Record<string, string>>({});
-  const [alvo, setAlvo] = useState("");
-  const [assistir, setAssistir] = useState(false);
-  const [erroEntrar, setErroEntrar] = useState<string | null>(null);
   const [nomeNovo, setNomeNovo] = useState("");
   // Windows: null = fora do Windows ou desconhecido; false = sem regra (pode bloquear amigos)
   const [firewall, setFirewall] = useState<boolean | null>(null);
@@ -129,29 +128,39 @@ export function Sala() {
     if (sessao?.state === "recording" && !souHost) navegar({ nome: "estudio" });
   }, [emSala, sessao?.state, souHost, souEspectador, navegar]);
 
-  async function entrar() {
-    const nome = perfil?.nome ?? "Convidado";
-    setErroEntrar(null);
-    let falha: string | null = null;
-    const s = await rodar(
-      () =>
-        nucleo.entrarSalaLan(alvo.trim(), nome, assistir).catch((e: unknown) => {
-          falha = mensagemDeErro(e);
-          throw e;
-        }),
-      { inline: true },
-    );
-    if (!s) {
-      setErroEntrar(falha);
-      return;
-    }
-    if (assistir) avisar.info(tr("Você está assistindo"), tr("A estreia e a nota aparecem para você junto com todos."));
-    else avisar.sucesso(tr("Você entrou na sala"), tr("Escolha seu personagem e baixe a cena, se precisar."));
-    const eu = participanteLocalLan(s, perfil, nome);
+  const podeTrocarPapel = emSala && ["lobby", "character_selection", "results"].includes(sessao!.state);
+
+  async function trocarPapel(quem: string, assistir: boolean) {
+    const s = await rodar(() => nucleo.comandoSessao(quem, cmd.papel(assistir)), { titulo: tr("Não deu para trocar") });
+    if (!s) return;
     definirSessao(s);
-    definirModo("lan_host", eu ? [eu] : []);
-    setInfo(await nucleo.infoSalaLan().catch(() => null));
+    if (assistir) avisar.info(tr("Você vai assistir"), tr("Seus personagens ficaram livres para outra pessoa."));
+    else avisar.sucesso(tr("Você vai dublar"), tr("Escolha um personagem."));
   }
+
+  // capa da cena da sala: a da biblioteca deste PC (se a cena já estiver aqui)
+  const [capaDaSala, setCapaDaSala] = useState<string | null>(null);
+  useEffect(() => {
+    if (!roteiro) return;
+    let vivo = true;
+    void nucleo
+      .biblioteca()
+      .then((lista) => {
+        if (!vivo) return;
+        const mesma = lista.filter((r) => r.cena_id === roteiro.scene);
+        const r = mesma.find((x) => x.versao === roteiro.version) ?? mesma[0];
+        setCapaDaSala(r?.capa ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [nucleo, roteiro?.scene, roteiro?.version, minhaCena.ready]);
+
+  // sem sala aberta e sem cena: volta ao início (entrar numa sala é pelo popup do início)
+  useEffect(() => {
+    if (aba === "entrar" && !emSala && !sessao) navegar({ nome: "inicio" });
+  }, [aba, emSala, sessao, navegar]);
 
   async function adicionarJogadorLocal(e: React.FormEvent) {
     e.preventDefault();
@@ -229,69 +238,25 @@ export function Sala() {
 
   return (
     <div className="tela tela--sala" ref={raiz}>
-      <header className="topo">
-        <BotaoVoltar
-          rotulo={emSala ? tr("Sair da sala") : tr("Voltar ao início")}
-          aoClicar={() => {
-            if (!emSala) return navegar({ nome: "inicio" });
-            void nucleo.sairSala().finally(() => {
-              definirSessao(null);
-              definirModo(null, []);
-              navegar({ nome: "inicio" });
-            });
-          }}
-        />
-        <span className="topo__titulo">{aba === "entrar" && !emSala ? tr("Entrar em sala") : souHost || aba === "amigos" ? tr("Hospedar sala") : tr("Sala")}</span>
-        <span className="topo__espaco" />
-        {emSala && roteiro && <span className="texto-suave texto-pequeno">{tr("Cena:")}{" "}{roteiro.name || p?.name}</span>}
-      </header>
 
       <main className="sala">
         <section className="sala__principal">
-          {aba === "entrar" && !emSala && (
-            <form
-              className="painel sala__entrar-form js-entrada"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (alvo.trim()) void entrar();
+          <div className="sala__topo js-entrada">
+            <BotaoVoltar
+              rotulo={emSala ? tr("Sair da sala") : tr("Voltar ao início")}
+              aoClicar={() => {
+                if (!emSala) return navegar({ nome: "inicio" });
+                void nucleo.sairSala().finally(() => {
+                  definirSessao(null);
+                  definirModo(null, []);
+                  navegar({ nome: "inicio" });
+                });
               }}
-            >
-              <h1 className="titulo-grande" ref={titulo}>
-                {tr("Entrar em sala")}</h1>
-              <p className="texto-suave">
-                {tr("Peça o código da sala (ou o endereço) a quem está hospedando. Depois de entrar, você baixa a cena (se ainda não tiver).")}</p>
-              <label className="campo">
-                <span className="campo__rotulo">{tr("Código da sala ou endereço do anfitrião")}</span>
-                <input
-                  className={`entrada mono${erroEntrar ? " entrada--erro" : ""}`}
-                  value={alvo}
-                  placeholder={tr("ABC234 ou 192.168.0.10:47800")}
-                  onChange={(e) => {
-                    setAlvo(e.target.value);
-                    setErroEntrar(null);
-                  }}
-                  autoComplete="off"
-                  aria-invalid={!!erroEntrar}
-                  aria-describedby={erroEntrar ? "erro-entrar" : undefined}
-                />
-                <ErroNoCampo texto={erroEntrar} id="erro-entrar" />
-              </label>
-              <div className="alternancia" role="radiogroup" aria-label={tr("Como entrar")}>
-                <button type="button" role="radio" aria-checked={!assistir} className="alternancia__opcao" onClick={() => setAssistir(false)}>
-                  <Icone nome="microfone" tamanho={16} /> {" "}{tr("Dublar")}</button>
-                <button type="button" role="radio" aria-checked={assistir} className="alternancia__opcao" onClick={() => setAssistir(true)}>
-                  <Icone nome="assistir" tamanho={16} /> {" "}{tr("Só assistir")}</button>
-              </div>
-              <span className="texto-suave texto-pequeno">
-                {assistir
-                  ? tr("Espectador: você acompanha a dublagem e vê a estreia e a nota junto com todos, sem dublar e sem baixar a cena.")
-                  : tr("Dublador: você escolhe um personagem e grava as falas dele.")}
-              </span>
-              <button type="submit" className="botao botao--ciano" disabled={!alvo.trim() || ocupado}>
-                <Icone nome={assistir ? "assistir" : "entrar"} tamanho={16} /> {ocupado ? tr("Procurando…") : assistir ? tr("Entrar para assistir") : tr("Entrar")}
-              </button>
-            </form>
-          )}
+            />
+            <h1 className="sala__topo-titulo" ref={titulo}>
+              {souHost || (aba === "amigos" && !emSala) ? tr("Hospedar sala") : tr("Sala")}
+            </h1>
+          </div>
 
           {aba === "amigos" && !p && (
             <p className="texto-suave">{tr("Escolha uma cena na biblioteca da tela inicial antes de chamar os amigos.")}</p>
@@ -326,6 +291,9 @@ export function Sala() {
 
           {emSala && roteiro && (
             <div className="painel sala__cena js-entrada">
+              <span className="sala__cena-capa" aria-hidden="true">
+                {capaDaSala ? <img src={urlDaImagem(capaDaSala)} alt="" draggable={false} /> : <Icone nome="midia" tamanho={22} />}
+              </span>
               <div className="sala__cena-dados">
                 <span className="rotulo">{tr("CENA DA SALA")}</span>
                 <span className="sala__cena-nome">{roteiro.name || tr("Cena")}</span>
@@ -399,8 +367,16 @@ export function Sala() {
                     {sessao!.finished.length} {" "}{tr("de")}{" "}{sessao!.participants.length} {" "}{tr("terminaram ·")}{" "}{sessao!.takes.length} {" "}{tr("falas entregues")}</span>
                 </>
               ) : (
-                <p className="texto-suave texto-pequeno">
-                  {tr("Espere o anfitrião começar. Você vê quem dubla quem e, no fim, a estreia e a nota com todo mundo.")}</p>
+                <>
+                  <p className="texto-suave texto-pequeno">
+                    {tr("Espere o anfitrião começar. Você vê quem dubla quem e, no fim, a estreia e a nota com todo mundo.")}
+                  </p>
+                  {podeTrocarPapel && (
+                    <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => void trocarPapel(locais[0]!.id, false)} disabled={ocupado}>
+                      <Icone nome="microfone" tamanho={16} /> {tr("Quero dublar")}
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -416,8 +392,7 @@ export function Sala() {
           {emSala && (
             <>
               <div className="sala__titulo">
-                <h1 className="titulo-grande" ref={aba === "amigos" ? titulo : undefined}>
-                  {tr("Quem dubla quem?")}</h1>
+                <h2 className="titulo-grande">{tr("Quem dubla quem?")}</h2>
                 <p className="texto-suave">{tr("Cada jogador pega um personagem. Personagem sem dono fica com a voz original.")}</p>
               </div>
               <div className="elenco">
@@ -488,6 +463,16 @@ export function Sala() {
                       )}
                     </div>
                   </div>
+                  {local && podeTrocarPapel && j.id !== sessao!.host && (
+                    <div className="alternancia alternancia--cheia" role="radiogroup" aria-label={tr("Papel de {nome}", { nome: j.name })}>
+                      <button type="button" role="radio" aria-checked className="alternancia__opcao">
+                        <Icone nome="microfone" tamanho={14} /> {tr("Dublar")}
+                      </button>
+                      <button type="button" role="radio" aria-checked={false} className="alternancia__opcao" onClick={() => void trocarPapel(j.id, true)} disabled={ocupado}>
+                        <Icone nome="assistir" tamanho={14} /> {tr("Assistir")}
+                      </button>
+                    </div>
+                  )}
                   {local && (
                     <>
                       <label className="campo">
@@ -522,6 +507,11 @@ export function Sala() {
                       </span>
                       <span>{x.name}</span>
                       {locais.some((l) => l.id === x.id) && <span className="texto-suave texto-mini">{tr("(você)")}</span>}
+                      {locais.some((l) => l.id === x.id) && podeTrocarPapel && (
+                        <button type="button" className="botao botao--fantasma botao--pequeno sala__espectador-acao" onClick={() => void trocarPapel(x.id, false)} disabled={ocupado}>
+                          {tr("Dublar")}
+                        </button>
+                      )}
                       {souHost && (
                         <button
                           type="button"

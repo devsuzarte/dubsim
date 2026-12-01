@@ -90,3 +90,11 @@
 - [x] 12.6 Perfil e aparência (Usuário/Sistema): predefinições, cores, imagem de fundo com opacidade e desfoque, idioma pt-BR/en-US; verificar com Vitest (RF-EXP-12)
 - [ ] 12.7 (Windows, 2 PCs) espectador numa sala real e foto GIF recortada; verificar a olho
 
+## 13. Rodada de 01/12/2026 (noite): gravação com a cena original, lobby e sala
+
+- [x] 13.1 Gravar e regravar tocam só a cena original (nenhum take); "Ouvir minha voz" toca só o take; verificar com `tests/mixagem.rs` (RF-DUB-04, RF-DUB-13)
+- [x] 13.2 Trecho original toca sozinho ao chegar numa fala; verificar com Vitest (RF-DUB-04)
+- [x] 13.3 `set_role` no lobby (dublar/assistir), `new_round` solta os personagens; verificar com `rf_ses_16_*` e Vitest (RF-SES-16, RF-SES-14)
+- [x] 13.4 "Entrar em sala" em popup no início; sala sem cabeçalho, com capa da cena; capa vai no pacote; verificar com Vitest e `rf_prj_14_a_capa_escolhida_vai_no_pacote` (RF-LAN-17, RF-PRJ-14)
+- [x] 13.5 Corrigir o interruptor "Usar a aparência do sistema" (classe em conflito com a do editor)
+

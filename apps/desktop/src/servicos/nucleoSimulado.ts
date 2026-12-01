@@ -726,6 +726,19 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       emitirSessao();
       return clonar(v);
     }
+    const espectador = v.spectators.find((p) => p.id === participante);
+    if (espectador) {
+      // espectador: só volta a dublar (no lobby) ou sai
+      if (c.type === "leave") v.spectators = v.spectators.filter((p) => p.id !== participante);
+      else if (c.type === "set_role" && c.spectator === false) {
+        if (!["lobby", "character_selection", "results"].includes(v.state)) throw "Só dá para trocar no lobby.";
+        v.spectators = v.spectators.filter((p) => p.id !== participante);
+        v.participants.push(espectador);
+        v.scene_status[participante] = { ready: true, progress: 100 }; // a cena simulada já está aqui
+      } else if (c.type !== "set_role") throw "Espectadores só assistem.";
+      emitirSessao();
+      return clonar(v);
+    }
     if (!v.participants.some((p) => p.id === participante)) throw `«${participante}» não é participante desta sessão.`;
     const ehHost = participante === v.host;
     const so = (...estados: SessionState[]) => {
@@ -828,9 +841,22 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         v.state = "character_selection";
         break;
       }
+      case "set_role": {
+        if (c.spectator !== true) break;
+        so("lobby", "character_selection", "results");
+        if (ehHost) throw "Quem hospeda a sala dubla; para só assistir, fique sem personagem.";
+        const eu = v.participants.find((p) => p.id === participante)!;
+        v.participants = v.participants.filter((p) => p.id !== participante);
+        for (const [k, dono] of Object.entries(v.assignments)) if (dono === participante) delete v.assignments[k];
+        delete v.scene_status[participante];
+        v.spectators = [...v.spectators, eu];
+        break;
+      }
       case "new_round":
         exigirHost();
         so("results");
+        v.assignments = {};
+        v.excluded = [];
         v.finished = [];
         v.takes = [];
         v.consolidation = null;

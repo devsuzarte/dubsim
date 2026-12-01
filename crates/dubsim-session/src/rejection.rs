@@ -69,6 +69,8 @@ pub enum RejectionCode {
     AlreadyCurrentScene,
     /// Espectador só assiste (e sai).
     SpectatorOnly,
+    /// O host da sala sempre dubla (pode ficar sem personagem).
+    HostMustDub,
 }
 
 impl RejectionCode {
@@ -105,6 +107,7 @@ impl RejectionCode {
             RejectionCode::InvalidScript => "invalid_script",
             RejectionCode::AlreadyCurrentScene => "already_current_scene",
             RejectionCode::SpectatorOnly => "spectator_only",
+            RejectionCode::HostMustDub => "host_must_dub",
         }
     }
 }

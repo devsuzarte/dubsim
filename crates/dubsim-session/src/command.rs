@@ -26,6 +26,9 @@ pub enum Command {
         name: String,
         protocol_version: u32,
     },
+    /// No lobby, o remetente escolhe dublar (`spectator: false`) ou só assistir
+    /// (`spectator: true`). O host sempre dubla (pode ficar sem personagem).
+    SetRole { spectator: bool },
     /// O remetente sai da sessão (RF-SES-11). O host usa `Close`.
     Leave,
     /// O host remove um participante (RF-SES-11).
@@ -95,6 +98,7 @@ impl Command {
         match self {
             Command::Join { .. } => "join",
             Command::Watch { .. } => "watch",
+            Command::SetRole { .. } => "set_role",
             Command::Leave => "leave",
             Command::Kick { .. } => "kick",
             Command::StartCharacterSelection => "start_character_selection",
@@ -123,6 +127,7 @@ impl Command {
         match self {
             Command::Join { .. } => "entrar na sessão",
             Command::Watch { .. } => "entrar como espectador",
+            Command::SetRole { .. } => "trocar entre dublar e assistir",
             Command::Leave => "sair da sessão",
             Command::Kick { .. } => "remover participante",
             Command::StartCharacterSelection => "iniciar a seleção de personagens",
@@ -175,6 +180,9 @@ impl Command {
                 state != S::Closed
             }
             Command::StartCharacterSelection => state == S::Lobby,
+            Command::SetRole { .. } => {
+                matches!(state, S::Lobby | S::CharacterSelection | S::Results)
+            }
             Command::ClaimCharacter { .. }
             | Command::ReleaseCharacter { .. }
             | Command::AssignCharacter { .. }

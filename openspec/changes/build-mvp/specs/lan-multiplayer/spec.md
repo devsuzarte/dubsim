@@ -33,15 +33,19 @@ Depois de entrar, o participante que não tiver a cena SHALL ver o botão "Baixa
 - **THEN** ele aparece como "Sem a cena" e precisa baixar a versão da sala
 
 ### Requirement: RF-LAN-17 Entrar como espectador
-Em "Entrar em sala", o usuário SHALL escolher entre "Dublar" e "Só assistir". O espectador MUST NOT precisar da cena nem de microfone; na sala vê quem dubla quem e o andamento da gravação, e recebe a cena dublada para a estreia (na hora, se chegar atrasado). A nota dele MUST NOT entrar no histórico do perfil. O host vê os espectadores e pode removê-los.
+"Entrar em sala" SHALL ser um popup na tela inicial, só com o código da sala (ou endereço) e o erro embaixo do campo; quem entra escolhe na sala, ao lado do próprio nome, entre "Dublar" e "Assistir" (RF-SES-16). O espectador MUST NOT precisar da cena nem de microfone; na sala vê quem dubla quem e o andamento da gravação, e recebe a cena dublada para a estreia (na hora, se chegar atrasado). A nota dele MUST NOT entrar no histórico do perfil. O host vê os espectadores e pode removê-los.
 
 #### Scenario: Assistir pela rede
-- **WHEN** um amigo entra na sala com "Só assistir" enquanto os outros dublam
+- **WHEN** um amigo entra pela tela inicial, escolhe "Assistir" na sala e os outros começam a dublar
 - **THEN** ele acompanha o andamento e, quando todos terminam, assiste à estreia junto com todos
 
 #### Scenario: Nota com o espectador
 - **WHEN** os dubladores pedem a nota
 - **THEN** o espectador vê a mesma nota, sem ela entrar no histórico dele
+
+#### Scenario: Sala sem cabeçalho
+- **WHEN** alguém abre a sala (hospedando ou entrando)
+- **THEN** a seta de voltar e o título ficam acima do quadro do código, tudo centralizado, e a cena da sala aparece com a capa à esquerda do nome, da duração, dos personagens e das falas
 
 #### Scenario: Espectador atrasado
 - **WHEN** um espectador entra quando a estreia já começou
@@ -63,7 +67,7 @@ O host SHALL poder trocar a cena na sala (antes da gravação ou depois da nota)
 
 #### Scenario: Voltar ao lobby
 - **WHEN** o host clica em "Voltar ao lobby" na nota
-- **THEN** ele e os participantes voltam para a sala, com os mesmos personagens e sem gravações
+- **THEN** ele e os participantes voltam para a sala, com os personagens livres (para cada um escolher dublar ou assistir) e sem gravações
 
 
 ### Requirement: RF-LAN-13 Liberar o Firewall do Windows

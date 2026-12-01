@@ -1,19 +1,34 @@
 ## MODIFIED Requirements
 
 ### Requirement: RF-DUB-04 Reprodução para gravação
-Durante um take, o sistema SHALL reproduzir o vídeo sincronizado e, por padrão, a voz guia: só a camada A0 (áudio original), apenas durante a fala do jogador. O Estúdio SHALL ter um botão de ícone para ligar ou desligar a voz guia; desligada, tocam as camadas A1+ (instrumental, playbacks). O Estúdio SHALL recomendar fones de ouvido quando a guia estiver ligada, e o jogador SHALL poder ouvir o trecho original antes de gravar.
+Ao chegar numa fala (ao entrar no Estúdio ou trocar de fala), o sistema SHALL tocar sozinho o trecho original da fala, para o jogador ouvir antes de dublar. Durante a gravação ou a regravação, o sistema SHALL reproduzir o vídeo sincronizado e, com a voz guia ligada (padrão), só a camada A0; desligada, as camadas A1+. Nenhuma gravação anterior (do jogador ou de outros) MUST tocar enquanto ele grava ou ensaia. O Estúdio SHALL recomendar fones de ouvido com a guia ligada.
 
 #### Scenario: Voz guia ligada por padrão
 - **WHEN** um take é iniciado sem mexer no botão da voz guia
-- **THEN** o jogador ouve o A0 do trecho da fala dele, com o vídeo sincronizado, e não ouve as camadas A1+
+- **THEN** o jogador ouve o A0 da cena original com o vídeo sincronizado, e não ouve as camadas A1+
 
 #### Scenario: Voz original desligada no take
 - **WHEN** o jogador desliga a voz guia e inicia um take
-- **THEN** ouve as camadas A1+ e o vídeo sincronizado, sem o A0
+- **THEN** ouve as camadas A1+ e o vídeo sincronizado, sem o A0 e sem gravações
+
+#### Scenario: Regravar
+- **WHEN** o jogador regrava uma fala ao lado de outra que um amigo já dublou
+- **THEN** ele ouve a voz original nos dois trechos, não a do amigo
 
 #### Scenario: Ensaio com guia
 - **WHEN** o jogador aciona "Ouvir trecho" antes de gravar
-- **THEN** o trecho da fala é reproduzido com o A0 e nada é gravado
+- **THEN** o trecho da fala é reproduzido com o A0 da cena original e nada é gravado
+
+#### Scenario: Trecho ao trocar de fala
+- **WHEN** o jogador avança para a próxima fala
+- **THEN** o trecho original dessa fala toca sozinho, sem gravar nada
+
+### Requirement: RF-DUB-13 Ouvir minha voz
+O botão "Ouvir minha voz" SHALL tocar só a gravação da fala atual, a mais recente do jogador, sem a cena original, sem as camadas A1+ e sem as gravações de outras falas ou de outros jogadores. A cena com todas as vozes juntas SHALL tocar só na estreia (e no "Assistir" do Estúdio).
+
+#### Scenario: Só o meu trecho
+- **WHEN** o jogador grava a fala 3 e aciona "Ouvir minha voz"
+- **THEN** toca só a gravação da fala 3 que ele acabou de fazer
 
 ### Requirement: RF-DUB-01 Pacote de cena dublável
 O sistema SHALL abrir cenas compostas por vídeo, trilha de música e efeitos sem vozes (M&E), roteiro de falas (personagem, início, fim e texto) e, opcionalmente, trilha de vozes originais usada como guia. Cada pacote MUST ter identificador e versão. Uma cena SHALL também poder vir de um projeto criado a partir de MP4 importado (RF-DUB-11).

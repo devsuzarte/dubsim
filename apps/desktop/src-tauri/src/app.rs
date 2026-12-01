@@ -977,7 +977,13 @@ impl App {
             let inicio = t.start_ms + t.trim_in_ms;
             (inicio, inicio + t.duration_ms)
         };
-        let motor = self.carregar_mix(MixPurpose::Editor)?;
+        // só a gravação pedida: sem a cena e sem as vozes dos outros (nem takes antigos)
+        let motor = self.carregar_mix_trecho(
+            MixPurpose::Take {
+                take: dubsim_domain::TakeId::new(take),
+            },
+            Some((inicio, fim)),
+        )?;
         motor.play(inicio, Some(fim));
         Ok(())
     }

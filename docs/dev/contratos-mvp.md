@@ -295,3 +295,14 @@ menos encerrada); eventos `spectator_joined` e `spectator_left`; recusa `spectat
 Interface: textos com `tr()` (`src/i18n`), dicionário en-US em `src/i18n/en.ts`; mensagens do
 núcleo continuam em PT-BR.
 
+## Revisão de 01/12/2026 (noite)
+
+- Sessão: comando `set_role { spectator }` (lobby, escolha de personagens ou resultados),
+  evento `role_changed { participant, spectator }`, recusa `host_must_dub`. `new_round` agora
+  solta todos os personagens (`assignments` e `excluded` vazios).
+- Mixagem: `Rehearsal`, `Recording` e `RecordingWithGuide` não tocam takes; nova finalidade
+  `Take { take }` ("Ouvir minha voz", só o take). `estudio_ouvir_take` usa `Take`.
+- Pacote `.dub`: leva `capa.*` da pasta da cena, se existir (opcional na importação).
+- Interface: "Entrar em sala" é um popup do início (`sessao_lan_entrar` sem `espectador`);
+  a escolha dublar/assistir é feita na sala com `set_role`.
+

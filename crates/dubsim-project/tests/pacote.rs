@@ -123,3 +123,26 @@ fn rf_prj_05_pacote_de_versao_futura_e_recusado() {
         "{r:?}"
     );
 }
+
+#[test]
+fn rf_prj_14_a_capa_escolhida_vai_no_pacote() {
+    let t = tempfile::tempdir().unwrap();
+    let origem = t.path().join("origem");
+    let p = cena();
+    materializar(&origem, &p);
+    fs::write(origem.join("capa.webp"), b"RIFF capa").unwrap();
+    let arquivo = t.path().join("cena.dub");
+    exportar_pacote(&origem, &p, &arquivo, false).unwrap();
+    let destino = t.path().join("biblioteca").join("Ponte");
+    importar_pacote(&arquivo, &destino).unwrap();
+    assert_eq!(fs::read(destino.join("capa.webp")).unwrap(), b"RIFF capa");
+
+    // sem capa, o pacote continua válido (e a cena usa o primeiro quadro do vídeo)
+    let sem = t.path().join("sem-capa");
+    materializar(&sem, &p);
+    let arquivo2 = t.path().join("sem.dub");
+    exportar_pacote(&sem, &p, &arquivo2, false).unwrap();
+    let destino2 = t.path().join("biblioteca").join("Sem");
+    importar_pacote(&arquivo2, &destino2).unwrap();
+    assert!(!destino2.join("capa.webp").exists());
+}

@@ -215,6 +215,23 @@ impl HostSession {
                 Command::Leave => Ok(vec![Event::SpectatorLeft {
                     participant: from.clone(),
                 }]),
+                Command::SetRole { spectator } => {
+                    self.require_state(cmd)?;
+                    if *spectator {
+                        return Ok(vec![]);
+                    }
+                    let max = self.data.max_participants;
+                    if self.data.participants.len() as u64 >= u64::from(max) {
+                        return Err(reject(
+                            RejectionCode::SessionFull,
+                            format!("A sala já tem {max} dubladores."),
+                        ));
+                    }
+                    Ok(vec![Event::RoleChanged {
+                        participant: from.clone(),
+                        spectator: false,
+                    }])
+                }
                 _ => Err(reject(
                     RejectionCode::SpectatorOnly,
                     format!("Espectadores só assistem: não dá para {}.", cmd.label_pt()),
@@ -236,6 +253,31 @@ impl HostSession {
         }
         match cmd {
             Command::Join { .. } | Command::Watch { .. } => unreachable!("tratado acima"),
+            Command::SetRole { spectator } => {
+                if !*spectator {
+                    return Ok(vec![]);
+                }
+                if from == &self.data.host {
+                    return Err(reject(
+                        RejectionCode::HostMustDub,
+                        "Quem hospeda a sala dubla; para só assistir, fique sem personagem.",
+                    ));
+                }
+                let mut events: Vec<Event> = self
+                    .data
+                    .characters_of(from)
+                    .into_iter()
+                    .map(|character| Event::CharacterReleased {
+                        character,
+                        participant: from.clone(),
+                    })
+                    .collect();
+                events.push(Event::RoleChanged {
+                    participant: from.clone(),
+                    spectator: true,
+                });
+                Ok(events)
+            }
             Command::Leave => self.plan_leave(from, LeaveReason::Left),
             Command::Kick { target } => self.plan_kick(target),
             Command::StartCharacterSelection => {

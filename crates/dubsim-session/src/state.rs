@@ -149,6 +149,43 @@ impl SessionData {
                     name: name.clone(),
                 });
             }
+            Event::RoleChanged {
+                participant,
+                spectator,
+            } => {
+                if *spectator {
+                    let Some(i) = self.participants.iter().position(|p| &p.id == participant)
+                    else {
+                        return Err(inconsistent(
+                            event,
+                            format!("«{participant}» não está na sessão"),
+                        ));
+                    };
+                    let p = self.participants.remove(i);
+                    self.finished.remove(participant);
+                    self.ready_for_results.remove(participant);
+                    self.scene_status.remove(participant);
+                    self.assignments.retain(|_, owner| owner != participant);
+                    self.spectators.push(p);
+                } else {
+                    let Some(i) = self.spectators.iter().position(|p| &p.id == participant) else {
+                        return Err(inconsistent(
+                            event,
+                            format!("«{participant}» não é espectador"),
+                        ));
+                    };
+                    let p = self.spectators.remove(i);
+                    self.participants.push(p);
+                    // quem passa a dublar precisa ter a cena (informa logo em seguida)
+                    self.scene_status.insert(
+                        participant.clone(),
+                        crate::SceneStatus {
+                            ready: false,
+                            progress: 0,
+                        },
+                    );
+                }
+            }
             Event::SpectatorLeft { participant } => {
                 if !self.is_spectator(participant) {
                     return Err(inconsistent(
@@ -261,6 +298,9 @@ impl SessionData {
                 }
             }
             Event::RoundRestarted => {
+                // de volta ao lobby: personagens livres (outros podem dublar ou assistir)
+                self.assignments.clear();
+                self.excluded.clear();
                 self.finished.clear();
                 self.takes.clear();
                 self.consolidation = None;
