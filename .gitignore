@@ -19,3 +19,6 @@ Thumbs.db
 
 # sincronização feita pelo Claude
 .sync/
+
+# instalador gerado por scripts/gerar-instalador.cmd
+instalador/
