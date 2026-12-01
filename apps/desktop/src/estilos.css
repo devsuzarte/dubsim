@@ -3982,3 +3982,18 @@ input[type="range"] {
 .sala__espectador-acao {
   margin-left: auto;
 }
+
+/* ---------- rodada 7: pill do perfil com a largura dos botões ---------- */
+.inicio2__acoes {
+  align-items: stretch;
+}
+.inicio2__acoes .perfil--grande {
+  width: 100%;
+}
+.inicio2__acoes .perfil--grande .perfil__textos {
+  flex: 1;
+  min-width: 0;
+}
+.inicio2__acoes .perfil--grande .perfil__nome {
+  max-width: none;
+}

@@ -457,4 +457,5 @@ export const EN: Record<string, string> = {
   "Escolha um personagem.": "Pick a character.",
   "Quero dublar": "I want to dub",
   "Papel de {nome}": "Role of {nome}",
+  "Vale para todos os perfis deste PC que não mudaram a própria aparência.": "Applies to every profile on this PC that hasn't changed its own appearance.",
 };

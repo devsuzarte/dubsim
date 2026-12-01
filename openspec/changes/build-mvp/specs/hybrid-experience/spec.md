@@ -121,7 +121,7 @@ Os avisos do app SHALL aparecer como toasts no canto superior direito, com ícon
 - **THEN** a mensagem aparece embaixo do campo do código e nenhum toast é mostrado
 
 ### Requirement: RF-EXP-11 Tela inicial centralizada
-A tela inicial SHALL ficar centralizada e sem cabeçalho: no alto, a marca "DUBSIM" e o título; à direita, o perfil (nome e foto) em cima de "Importar vídeo" e "Criar novo vídeo". "Sua biblioteca" SHALL ter rolagem própria, com a altura do quadro da cena escolhida, barra de rolagem no estilo do tema e três visualizações (grade, lista e compacta, lembradas no PC). Cada cena SHALL mostrar a capa, a duração, o número de personagens e, embaixo, o número de falas.
+A tela inicial SHALL ficar centralizada e sem cabeçalho: no alto, a marca "DUBSIM" e o título; à direita, o perfil (nome e foto, na largura dos botões) em cima de "Importar vídeo" e "Criar novo vídeo". "Sua biblioteca" SHALL ter rolagem própria, com a altura do quadro da cena escolhida, barra de rolagem no estilo do tema e três visualizações (grade, lista e compacta, lembradas no PC). Cada cena SHALL mostrar a capa, a duração, o número de personagens e, embaixo, o número de falas.
 
 #### Scenario: Muitas cenas
 - **WHEN** a biblioteca tem mais cenas do que cabem no quadro
@@ -132,13 +132,13 @@ A tela inicial SHALL ficar centralizada e sem cabeçalho: no alto, a marca "DUBS
 - **THEN** as cenas aparecem uma por linha, com a capa pequena, e a escolha vale na próxima vez que abrir o app
 
 ### Requirement: RF-EXP-12 Personalização e idioma
-"Perfil e aparência" SHALL ter as abas "Usuário" e "Sistema". As duas editam predefinições de cores (Estúdio, Meia-noite, Neon, Floresta e Areia), as cores uma a uma, uma imagem de fundo (até 10 MB) com opacidade e desfoque, e o idioma (português do Brasil ou inglês dos EUA). "Sistema" vale para todos os perfis do PC; em "Usuário" o perfil pode usar a do sistema ou ter a sua. As cores aparecem como prévia enquanto edita e só ficam ao salvar; o idioma muda ao salvar.
+"Perfil e aparência" SHALL ter as abas "Usuário" e "Sistema". As duas editam predefinições de cores, cores uma a uma, imagem de fundo (até 10 MB, com opacidade e desfoque) e idioma (pt-BR ou en-US). "Sistema" vale para todos os perfis do PC; em "Usuário", mudar qualquer item passa a valer só para aquele perfil (sem interruptor), e quem não mexe segue o sistema. As cores aparecem como prévia enquanto edita e só ficam ao salvar; o idioma muda ao salvar.
 
 #### Scenario: Tema do sistema
 - **WHEN** o usuário escolhe "Neon" na aba Sistema e salva
 - **THEN** todas as telas passam a usar as cores Neon nos perfis que seguem o sistema
 
 #### Scenario: Inglês só para um perfil
-- **WHEN** o usuário desliga "Usar a aparência do sistema", escolhe "English (US)" e salva
+- **WHEN** o usuário escolhe "English (US)" na aba Usuário e salva
 - **THEN** a interface fica em inglês nesse perfil e continua em português nos outros
 

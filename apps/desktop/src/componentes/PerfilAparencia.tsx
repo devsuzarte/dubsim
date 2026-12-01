@@ -1,5 +1,6 @@
 // "Perfil e aparência": abas Usuário (foto com recorte, nome e a aparência deste perfil) e
-// Sistema (a aparência de todos os perfis deste PC). A prévia aparece enquanto edita; só
+// Sistema (a aparência de todos os perfis deste PC). Na aba Usuário, mudar qualquer item de
+// aparência passa a valer só para este perfil; sem mexer, o perfil segue o sistema. A prévia aparece enquanto edita; só
 // grava em "Salvar". Trocar o idioma vale depois de salvar.
 import { useEffect, useState } from "react";
 import { useAcao, useApp } from "../estado/contexto";
@@ -148,27 +149,18 @@ export function PerfilAparencia({ aberto, aoFechar }: { aberto: boolean; aoFecha
               </div>
             </div>
 
-            <label className="chave-aparencia">
-              <input
-                type="checkbox"
-                checked={usuario.usar_sistema}
-                onChange={(e) => mudarUsuario({ usar_sistema: e.target.checked, aparencia: usuario.aparencia })}
-              />
-              <span className="chave-aparencia__trilho" aria-hidden="true" />
-              <span>
-                <span className="negrito">{tr("Usar a aparência do sistema")}</span>
-                <span className="texto-suave texto-mini chave-aparencia__ajuda">
-                  {tr("Desligue para ter cores, fundo e idioma só seus neste perfil.")}
-                </span>
-              </span>
-            </label>
-            {!usuario.usar_sistema && <EditorAparencia id="usuario" valor={usuario.aparencia} aoMudar={(a) => mudarUsuario({ aparencia: a })} />}
+            {/* sem interruptor: mexer aqui vale só para este perfil; sem mexer, segue o sistema */}
+            <EditorAparencia
+              id="usuario"
+              valor={usuario.usar_sistema ? rascunho.sistema : usuario.aparencia}
+              aoMudar={(a) => mudarUsuario({ usar_sistema: false, aparencia: a })}
+            />
           </div>
         )}
 
         {aba === "sistema" && (
           <div role="tabpanel">
-            <p className="texto-suave texto-pequeno">{tr("Vale para todos os perfis deste PC que usam a aparência do sistema.")}</p>
+            <p className="texto-suave texto-pequeno">{tr("Vale para todos os perfis deste PC que não mudaram a própria aparência.")}</p>
             <EditorAparencia id="sistema" valor={rascunho.sistema} aoMudar={mudarSistema} />
           </div>
         )}
