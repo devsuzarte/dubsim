@@ -458,4 +458,5 @@ export const EN: Record<string, string> = {
   "Quero dublar": "I want to dub",
   "Papel de {nome}": "Role of {nome}",
   "Vale para todos os perfis deste PC que não mudaram a própria aparência.": "Applies to every profile on this PC that hasn't changed its own appearance.",
+  "Cores, fundo e idioma valem para todos os perfis deste PC.": "Colors, background and language apply to every profile on this PC.",
 };

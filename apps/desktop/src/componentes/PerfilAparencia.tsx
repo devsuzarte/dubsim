@@ -1,10 +1,9 @@
-// "Perfil e aparência": abas Usuário (foto com recorte, nome e a aparência deste perfil) e
-// Sistema (a aparência de todos os perfis deste PC). Na aba Usuário, mudar qualquer item de
-// aparência passa a valer só para este perfil; sem mexer, o perfil segue o sistema. A prévia aparece enquanto edita; só
+// "Perfil e aparência": abas Usuário (foto com recorte e nome) e Sistema (cores, fundo e
+// idioma, para todos os perfis deste PC). A prévia aparece enquanto edita; só
 // grava em "Salvar". Trocar o idioma vale depois de salvar.
 import { useEffect, useState } from "react";
 import { useAcao, useApp } from "../estado/contexto";
-import { efetivaDe, normalizar, useAparencia, type Aparencia, type ArquivoAparencia } from "../estado/aparencia";
+import { efetivaDe, useAparencia, type Aparencia, type ArquivoAparencia } from "../estado/aparencia";
 import { tr } from "../i18n";
 import { avisar } from "../util/notificar";
 import { Avatar } from "./Avatar";
@@ -38,13 +37,12 @@ export function PerfilAparencia({ aberto, aoFechar }: { aberto: boolean; aoFecha
   }, [aberto]);
 
   const id = perfil?.id ?? "";
-  const usuario = rascunho.usuarios[id] ?? { usar_sistema: true, aparencia: rascunho.sistema };
 
   // prévia ao vivo do que está sendo editado
   useEffect(() => {
     if (!aberto) return;
-    previa(aba === "sistema" || usuario.usar_sistema ? rascunho.sistema : usuario.aparencia);
-  }, [aberto, aba, rascunho, usuario.usar_sistema, usuario.aparencia, previa]);
+    previa(rascunho.sistema);
+  }, [aberto, rascunho, previa]);
 
   function fechar() {
     previa(null);
@@ -52,11 +50,6 @@ export function PerfilAparencia({ aberto, aoFechar }: { aberto: boolean; aoFecha
   }
 
   const mudarSistema = (a: Aparencia) => setRascunho((r) => ({ ...r, sistema: a }));
-  const mudarUsuario = (parcial: Partial<{ usar_sistema: boolean; aparencia: Aparencia }>) =>
-    setRascunho((r) => ({
-      ...r,
-      usuarios: { ...r.usuarios, [id]: { ...(r.usuarios[id] ?? { usar_sistema: true, aparencia: normalizar(r.sistema) }), ...parcial } },
-    }));
 
   async function escolherFoto() {
     const img = await escolher();
@@ -149,18 +142,12 @@ export function PerfilAparencia({ aberto, aoFechar }: { aberto: boolean; aoFecha
               </div>
             </div>
 
-            {/* sem interruptor: mexer aqui vale só para este perfil; sem mexer, segue o sistema */}
-            <EditorAparencia
-              id="usuario"
-              valor={usuario.usar_sistema ? rascunho.sistema : usuario.aparencia}
-              aoMudar={(a) => mudarUsuario({ usar_sistema: false, aparencia: a })}
-            />
           </div>
         )}
 
         {aba === "sistema" && (
           <div role="tabpanel">
-            <p className="texto-suave texto-pequeno">{tr("Vale para todos os perfis deste PC que não mudaram a própria aparência.")}</p>
+            <p className="texto-suave texto-pequeno">{tr("Cores, fundo e idioma valem para todos os perfis deste PC.")}</p>
             <EditorAparencia id="sistema" valor={rascunho.sistema} aoMudar={mudarSistema} />
           </div>
         )}

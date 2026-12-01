@@ -132,13 +132,12 @@ A tela inicial SHALL ficar centralizada e sem cabeçalho: no alto, a marca "DUBS
 - **THEN** as cenas aparecem uma por linha, com a capa pequena, e a escolha vale na próxima vez que abrir o app
 
 ### Requirement: RF-EXP-12 Personalização e idioma
-"Perfil e aparência" SHALL ter as abas "Usuário" e "Sistema". As duas editam predefinições de cores, cores uma a uma, imagem de fundo (até 10 MB, com opacidade e desfoque) e idioma (pt-BR ou en-US). "Sistema" vale para todos os perfis do PC; em "Usuário", mudar qualquer item passa a valer só para aquele perfil (sem interruptor), e quem não mexe segue o sistema. As cores aparecem como prévia enquanto edita e só ficam ao salvar; o idioma muda ao salvar.
+"Perfil e aparência" SHALL ter as abas "Usuário" (foto e nome) e "Sistema". Só a aba Sistema edita a aparência: predefinições de cores, cores uma a uma, imagem de fundo (até 10 MB, com opacidade e desfoque) e idioma (pt-BR ou en-US), valendo para todos os perfis do PC. As cores aparecem como prévia enquanto edita e só ficam ao salvar; o idioma muda ao salvar.
 
 #### Scenario: Tema do sistema
 - **WHEN** o usuário escolhe "Neon" na aba Sistema e salva
-- **THEN** todas as telas passam a usar as cores Neon nos perfis que seguem o sistema
+- **THEN** todas as telas passam a usar as cores Neon, em todos os perfis
 
-#### Scenario: Inglês só para um perfil
-- **WHEN** o usuário escolhe "English (US)" na aba Usuário e salva
-- **THEN** a interface fica em inglês nesse perfil e continua em português nos outros
-
+#### Scenario: Aba Usuário
+- **WHEN** o usuário abre a aba Usuário
+- **THEN** vê só a foto e o nome, sem cores, fundo ou idioma

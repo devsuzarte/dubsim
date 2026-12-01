@@ -1,6 +1,6 @@
-// Personalização (Perfil e aparência → Sistema / Usuário): predefinições de cor, cores
-// livres, imagem de fundo com opacidade e desfoque, e idioma. "Sistema" vale para todos os
-// perfis deste PC; "Usuário" vale só para o perfil atual (ou segue o sistema).
+// Personalização (Perfil e aparência → Sistema): predefinições de cor, cores livres, imagem
+// de fundo com opacidade e desfoque, e idioma, para todos os perfis deste PC. O campo
+// `usuarios` do arquivo ficou só por compatibilidade (não é mais usado).
 // O núcleo só guarda o JSON (aparencia_ler / aparencia_salvar).
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { definirIdioma, type Idioma } from "../i18n";
@@ -153,9 +153,9 @@ export function useAparencia(): EstadoAparencia {
   return c;
 }
 
-export function efetivaDe(arquivo: ArquivoAparencia, perfilId: string | null | undefined): Aparencia {
-  const u = perfilId ? arquivo.usuarios[perfilId] : undefined;
-  return u && !u.usar_sistema ? u.aparencia : arquivo.sistema;
+/** A aparência fica só no Sistema (revisão de 01/12/2026, noite): vale para todos os perfis. */
+export function efetivaDe(arquivo: ArquivoAparencia, _perfilId?: string | null): Aparencia {
+  return arquivo.sistema;
 }
 
 export function ProvedorAparencia({
