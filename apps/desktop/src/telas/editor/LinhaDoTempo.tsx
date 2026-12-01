@@ -1,4 +1,6 @@
-// Linha do tempo do editor (design Editor.dc.html, RF-EDT-01, 04, 05, 06, 11, 12, 14).
+// Linha do tempo do editor (design Editor.dc.html, RF-EDT-01, 04, 05, 06, 11, 12, 14, 18).
+// Desde 30/11/2026: cada personagem é uma camada F (F1, F2… em cima), e cada clipe nela é
+// uma fala; as camadas de áudio comuns são A1, A2… Sem faixa de falas separada e sem takes.
 // Mostra o projeto recebido do núcleo e traduz gestos em edições (`Edicao`): mover clipe
 // (Draggable, inclusive entre camadas) → move_clip; bordas → trim_clip; clique com Cortar →
 // split_clip; arrastar take → move_take. Quem valida e aplica é o núcleo.
@@ -7,7 +9,7 @@ import { Draggable, InertiaPlugin, gsap, movimentoReduzido } from "../../animaca
 import { useNucleo } from "../../estado/contexto";
 import { useQuadroDoRelogio } from "../../estado/relogio";
 import { FormaDeOnda } from "../../componentes/FormaDeOnda";
-import type { Camada, Clipe, Edicao, Projeto, ProjetoAberto, Take } from "../../tipos/projeto";
+import type { Camada, Clipe, Edicao, Projeto, ProjetoAberto } from "../../tipos/projeto";
 import { COR, corDaCamada, corDoPersonagem } from "../../util/cores";
 import { mmss, passoDaRegua } from "../../util/formato";
 import type { Ferramenta, Intervalo, Selecao } from "./tipos";
@@ -42,9 +44,25 @@ function pct(ms: number, duracao: number): string {
   return `${duracao > 0 ? (ms / duracao) * 100 : 0}%`;
 }
 
+/** F1, F2… para camadas de personagem; A1, A2… para as demais (na ordem da tela). */
 export function idCurtoDaCamada(projeto: Projeto, camadaId: string): string {
-  const i = projeto.layers.findIndex((l) => l.id === camadaId);
-  return `A${i + 1}`;
+  const camada = projeto.layers.find((l) => l.id === camadaId);
+  const fala = camada?.kind.type === "character";
+  const mesmas = projeto.layers.filter((l) => (l.kind.type === "character") === fala);
+  return `${fala ? "F" : "A"}${mesmas.findIndex((l) => l.id === camadaId) + 1}`;
+}
+
+/** Camadas na ordem da tela: personagens (F) em cima, áudio (A) embaixo. */
+export function camadasEmOrdem(projeto: Projeto): Camada[] {
+  return [
+    ...projeto.layers.filter((l) => l.kind.type === "character"),
+    ...projeto.layers.filter((l) => l.kind.type !== "character"),
+  ];
+}
+
+/** Número da fala (1, 2…) na ordem da cena. */
+export function numeroDaFala(projeto: Projeto, falaId: string): number {
+  return projeto.lines.findIndex((l) => l.id === falaId) + 1;
 }
 
 export function LinhaDoTempo(props: Props) {
@@ -58,34 +76,20 @@ export function LinhaDoTempo(props: Props) {
     for (let t = 0; t <= dur + 1; t += passo) m.push(t);
     return m;
   }, [dur, passo]);
-  const takesAtivos = useMemo(
-    () =>
-      Object.values(p.active_takes)
-        .map((id) => p.takes.find((t) => t.id === id))
-        .filter((t): t is Take => !!t),
-    [p.active_takes, p.takes],
-  );
+  const camadas = camadasEmOrdem(p);
   const falaSelecionada = selecao?.tipo === "fala" ? p.lines.find((l) => l.id === selecao.fala) : undefined;
 
   return (
-    <section className="lt" aria-label="Linha do tempo">
+    <section className={`lt${props.ferramenta === "fala" ? " lt--fala" : ""}`} aria-label="Linha do tempo">
       <div className="lt__cabecas">
         <div className="lt__cabeca lt__cabeca--regua" aria-hidden="true" />
         <div className="lt__cabeca">
           <span className="lt__id">V1</span>
           <span className="lt__nome">Vídeo principal</span>
         </div>
-        <div className="lt__cabeca lt__cabeca--falas">
-          <span className="lt__id">F</span>
-          <span className="lt__nome">Falas</span>
-        </div>
-        {p.layers.map((c) => (
+        {camadas.map((c) => (
           <CabecaCamada key={c.id} projeto={p} camada={c} selecionada={selecao?.tipo === "camada" && selecao.camada === c.id} {...props} />
         ))}
-        <div className="lt__cabeca">
-          <span className="lt__id">T</span>
-          <span className="lt__nome">Takes ativos</span>
-        </div>
       </div>
 
       <div className="lt__rolagem">
@@ -108,37 +112,9 @@ export function LinhaDoTempo(props: Props) {
             </button>
           </div>
 
-          <div className="lt__trilha lt__trilha--falas">
-            {p.lines.map((l, i) => {
-              const nome = p.characters.find((c) => c.id === l.character)?.name ?? l.character;
-              const cor = corDoPersonagem(p, l.character);
-              const ativa = falaSelecionada?.id === l.id;
-              return (
-                <button
-                  key={l.id}
-                  type="button"
-                  className={`marcador-fala${ativa ? " marcador-fala--ativa" : ""}`}
-                  style={{ left: pct(l.start_ms, dur), width: pct(l.end_ms - l.start_ms, dur), color: cor, borderColor: cor }}
-                  onClick={() => aoSelecionar({ tipo: "fala", fala: l.id })}
-                  aria-label={`Fala ${i + 1}, ${nome}, de ${mmss(l.start_ms)} a ${mmss(l.end_ms)}: ${l.text}`}
-                  aria-pressed={ativa}
-                >
-                  F{i + 1} · {nome}
-                  {p.active_takes[l.id] && <span className="marcador-fala__ok" aria-hidden="true"> ●</span>}
-                </button>
-              );
-            })}
-          </div>
-
-          {p.layers.map((c) => (
+          {camadas.map((c) => (
             <TrilhaCamada key={c.id} camada={c} area={areaRef} {...props} />
           ))}
-
-          <div className="lt__trilha lt__trilha--takes">
-            {takesAtivos.map((t) => (
-              <TakeVisual key={t.id} take={t} area={areaRef} {...props} />
-            ))}
-          </div>
 
           {intervalo && (
             <div
@@ -338,6 +314,12 @@ function TrilhaCamada(props: Props & { camada: Camada; area: React.RefObject<HTM
   const p = aberto.projeto;
   const dur = Math.max(1, p.duration_ms);
   const inicio = useRef<number | null>(null);
+  // falas antigas (sem clipe próprio) do personagem desta camada
+  const ligadas = new Set(p.layers.flatMap((l) => l.clips.map((k) => k.line).filter(Boolean)));
+  const soltas =
+    camada.kind.type === "character"
+      ? p.lines.filter((l) => l.character === (camada.kind as { character: string }).character && !ligadas.has(l.id))
+      : [];
 
   function aoPressionar(e: PE<HTMLDivElement>) {
     if (e.target !== e.currentTarget) return; // só a área vazia da camada
@@ -358,11 +340,11 @@ function TrilhaCamada(props: Props & { camada: Camada; area: React.RefObject<HTM
     inicio.current = null;
     if (Math.abs(agora - de) <= dur / 400) {
       aoIntervalo(null);
-      aoSelecionar({ tipo: "camada", camada: camada.id });
       aoPosicionar(agora);
-    } else {
-      aoSelecionar({ tipo: "camada", camada: camada.id });
+      // com a ferramenta Fala, clicar só posiciona o cursor
+      if (props.ferramenta !== "fala") aoSelecionar({ tipo: "camada", camada: camada.id });
     }
+    // depois de arrastar, o trecho fica escolhido e o popup "Marcar fala" já está aberto
   }
 
   return (
@@ -375,6 +357,18 @@ function TrilhaCamada(props: Props & { camada: Camada; area: React.RefObject<HTM
     >
       {camada.clips.map((k) => (
         <ClipeVisual key={k.id} clipe={k} {...props} />
+      ))}
+      {soltas.map((l) => (
+        <button
+          key={l.id}
+          type="button"
+          className={`marcador-fala${props.selecao?.tipo === "fala" && props.selecao.fala === l.id ? " marcador-fala--ativa" : ""}`}
+          style={{ left: pct(l.start_ms, dur), width: pct(l.end_ms - l.start_ms, dur), color: corDoPersonagem(p, l.character), borderColor: corDoPersonagem(p, l.character) }}
+          onClick={() => aoSelecionar({ tipo: "fala", fala: l.id })}
+          aria-label={`Fala ${numeroDaFala(p, l.id)} sem áudio próprio, de ${mmss(l.start_ms)} a ${mmss(l.end_ms)}: ${l.text}`}
+        >
+          Fala {numeroDaFala(p, l.id)}
+        </button>
       ))}
     </div>
   );
@@ -396,12 +390,14 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
   const ehPersonagem = camada.kind.type === "character";
   const selecionado = selecao?.tipo === "clipe" && selecao.clipe === clipe.id;
   const id = idCurtoDaCamada(p, camada.id);
-  const rotulo =
-    camada.kind.type === "character"
+  const fala = clipe.line ? p.lines.find((l) => l.id === clipe.line) : undefined;
+  const rotulo = fala
+    ? `Fala ${numeroDaFala(p, fala.id)}${fala.text ? ` · ${fala.text}` : ""}`
+    : camada.kind.type === "character"
       ? `${camada.name}`
       : camada.kind.type === "original"
         ? "original"
-        : "música e efeitos";
+        : camada.name;
 
   // estado mais recente para os callbacks do Draggable
   const duracaoFonte = fonte?.duration_ms ?? clipe.source_in_ms + clipe.duration_ms;
@@ -460,7 +456,7 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
 
   // com a ferramenta Cortar, clicar divide em vez de arrastar
   useEffect(() => {
-    if (ferramenta === "cortar") arrasto.current?.disable();
+    if (ferramenta === "cortar" || ferramenta === "fala") arrasto.current?.disable();
     else arrasto.current?.enable();
   }, [ferramenta]);
 
@@ -578,68 +574,6 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
       <span className="clipe__rotulo">{rotulo}</span>
       <span ref={esq} className="clipe__borda clipe__borda--esq" aria-hidden="true" title="Arraste para aparar ou recuperar o início" />
       <span ref={dir} className="clipe__borda clipe__borda--dir" aria-hidden="true" title="Arraste para aparar ou recuperar o fim" />
-    </div>
-  );
-}
-
-function TakeVisual(props: Props & { take: Take; area: React.RefObject<HTMLDivElement | null> }) {
-  const { take, aberto, selecao, aoSelecionar, aoEditar, area } = props;
-  const p = aberto.projeto;
-  const dur = Math.max(1, p.duration_ms);
-  const ref = useRef<HTMLDivElement | null>(null);
-  const fala = p.lines.find((l) => l.id === take.line);
-  const cor = fala ? corDoPersonagem(p, fala.character) : COR.secundario;
-  const selecionado = selecao?.tipo === "take" && selecao.take === take.id;
-  const numero = p.takes.filter((t) => t.line === take.line).findIndex((t) => t.id === take.id) + 1;
-  const indiceFala = fala ? p.lines.indexOf(fala) + 1 : 0;
-  const atual = useRef({ take, aoEditar, dur });
-  atual.current = { take, aoEditar, dur };
-
-  useLayoutEffect(() => {
-    if (ref.current) gsap.set(ref.current, { x: 0 });
-  }, [take.start_ms]);
-
-  useEffect(() => {
-    const el = ref.current;
-    const areaEl = area.current;
-    if (!el || !areaEl) return;
-    const [d] = Draggable.create(el, {
-      type: "x",
-      minimumMovement: 4,
-      async onRelease() {
-        if (Math.abs(this.x) < 1) return;
-        const largura = areaEl.getBoundingClientRect().width || 1;
-        const { take: t, dur: duracao } = atual.current;
-        const inicio = Math.max(0, Math.round(t.start_ms + (this.x / largura) * duracao));
-        const ok = await atual.current.aoEditar({ type: "move_take", take: t.id, start_ms: inicio });
-        if (!ok) gsap.to(el, { x: 0, duration: 0.3 });
-      },
-    });
-    return () => {
-      d?.kill();
-    };
-  }, [area]);
-
-  return (
-    <div
-      ref={ref}
-      role="button"
-      tabIndex={0}
-      className={`clipe clipe--take${selecionado ? " clipe--selecionado" : ""}`}
-      style={{ left: pct(take.start_ms, dur), width: pct(take.duration_ms, dur), borderColor: selecionado ? COR.texto : cor }}
-      aria-pressed={selecionado}
-      aria-label={`Take ${numero} da fala ${indiceFala}, em ${mmss(take.start_ms)}`}
-      onClick={() => aoSelecionar({ tipo: "take", take: take.id })}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          aoSelecionar({ tipo: "take", take: take.id });
-        }
-      }}
-    >
-      <span className="clipe__rotulo" style={{ color: cor }}>
-        F{indiceFala} · take {numero}
-      </span>
     </div>
   );
 }

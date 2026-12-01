@@ -84,7 +84,8 @@ pub struct ProjetoAtivo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum MixCarregada {
     Nenhuma,
-    Editor(u64),
+    /// Cena inteira já renderizada: versão do projeto e se tem as gravações.
+    Editor(u64, bool),
     Outra,
 }
 
@@ -323,6 +324,120 @@ impl App {
         Ok(aberto)
     }
 
+    /// RF-EDT-19: faixa de áudio extra (instrumental, música, efeito) a partir de qualquer
+    /// arquivo que o FFmpeg leia (MP3, WAV, OGG, M4A, ou o áudio de um vídeo).
+    pub fn importar_audio(self: &Arc<Self>, caminho: &Path) -> Resultado<ProjetoAberto> {
+        let pasta = {
+            let g = trava(&self.projeto);
+            let p = g.as_ref().ok_or("Nenhum projeto aberto.")?;
+            if p.somente_leitura {
+                return Err(
+                    "Este projeto é do anfitrião da sala e não pode ser editado aqui.".into(),
+                );
+            }
+            p.pasta.clone()
+        };
+        let ffmpeg = Ffmpeg::locate().map_err(|e| e.to_string())?;
+        let midia = pasta.join("midia");
+        fs::create_dir_all(&midia).map_err(|e| e.to_string())?;
+        let mut n = 1;
+        while midia.join(format!("audio-{n}.wav")).exists() {
+            n += 1;
+        }
+        let destino = midia.join(format!("audio-{n}.wav"));
+        let cancelar = AtomicBool::new(false);
+        ffmpeg
+            .extract_audio(caminho, &destino, &|_| {}, &cancelar)
+            .map_err(|e| {
+                format!(
+                    "Não foi possível ler o áudio de «{}»: {e}",
+                    caminho.display()
+                )
+            })?;
+        let wav = dubsim_audio::wav::read_wav(&destino).map_err(|e| e.to_string())?;
+        let duracao = (wav.samples.len() as u64 / wav.channels.max(1) as u64) * 1000
+            / wav.sample_rate.max(1) as u64;
+        let fonte = MediaSource {
+            id: SourceId::new(format!("audio-{n}")),
+            file: format!("midia/audio-{n}.wav"),
+            duration_ms: duracao,
+            sample_rate: wav.sample_rate,
+            channels: wav.channels,
+        };
+        let nome = caminho
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("Áudio {n}"));
+        let r = self.com_projeto(|p| {
+            p.editor
+                .add_audio_layer(fonte, &nome)
+                .map_err(|e| e.to_string())
+        });
+        let (_, aberto) = match r {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = fs::remove_file(&destino);
+                return Err(e);
+            }
+        };
+        self.salvar_automatico();
+        Ok(aberto)
+    }
+
+    /// Biblioteca: apaga a pasta da cena (só dentro da pasta de projetos do app).
+    pub fn remover_da_biblioteca(self: &Arc<Self>, pasta: &Path) -> Resultado<()> {
+        let raiz = fs::canonicalize(&self.pastas.projetos).map_err(|e| e.to_string())?;
+        let alvo = fs::canonicalize(pasta).map_err(|_| "Essa cena não existe mais.".to_string())?;
+        if alvo == raiz
+            || !alvo.starts_with(&raiz)
+            || !alvo.join(dubsim_project::PROJECT_FILE).is_file()
+        {
+            return Err("Só dá para remover cenas da biblioteca do app.".into());
+        }
+        let aberta = trava(&self.projeto)
+            .as_ref()
+            .is_some_and(|p| fs::canonicalize(&p.pasta).ok().as_ref() == Some(&alvo));
+        if aberta {
+            if let Some(m) = trava(&self.motor).as_ref() {
+                m.pause();
+            }
+            *trava(&self.projeto) = None;
+            *trava(&self.mix) = MixCarregada::Nenhuma;
+        }
+        fs::remove_dir_all(&alvo).map_err(|e| format!("Não foi possível apagar a cena: {e}"))?;
+        let chave = pasta.to_string_lossy().into_owned();
+        let lista: Vec<ProjetoResumo> = self
+            .recentes()
+            .into_iter()
+            .filter(|r| r.pasta != chave)
+            .collect();
+        if let Ok(b) = serde_json::to_vec_pretty(&lista) {
+            let _ = fs::write(self.arquivo_recentes(), b);
+        }
+        Ok(())
+    }
+
+    /// Biblioteca: muda o nome da cena (aberta ou não).
+    pub fn renomear_cena(self: &Arc<Self>, pasta: &Path, nome: &str) -> Resultado<()> {
+        let aberta = trava(&self.projeto)
+            .as_ref()
+            .is_some_and(|p| p.pasta == pasta && !p.somente_leitura);
+        if aberta {
+            self.aplicar(Edit::RenameProject {
+                name: nome.to_string(),
+            })?;
+            self.salvar()?;
+            return Ok(());
+        }
+        let mut p = dubsim_project::load(pasta).map_err(|e| e.to_string())?;
+        let nome = nome.trim();
+        if nome.is_empty() {
+            return Err("O nome não pode ficar vazio.".into());
+        }
+        p.name = nome.to_string();
+        dubsim_project::save(pasta, &p).map_err(|e| e.to_string())
+    }
+
     /// RF-PRJ-01 e 03: abre a pasta do projeto, recuperando o salvamento automático se for mais novo.
     pub fn abrir(self: &Arc<Self>, pasta: &Path) -> Resultado<ProjetoAberto> {
         let projeto = match dubsim_project::recover(pasta).map_err(|e| e.to_string())? {
@@ -385,7 +500,7 @@ impl App {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(250));
             if !app.gravando() && !trava(&app.motor).as_ref().is_some_and(|m| m.is_playing()) {
-                let _ = app.carregar_mix(MixPurpose::Editor);
+                let _ = app.carregar_mix(MixPurpose::Scene);
             }
         });
     }
@@ -574,10 +689,16 @@ impl App {
         trecho: Option<(Ms, Ms)>,
     ) -> Resultado<Arc<AudioEngine>> {
         let motor = self.motor()?;
-        let editor = matches!(finalidade, MixPurpose::Editor);
+        let cache = match (&finalidade, trecho) {
+            (MixPurpose::Editor, None) => Some(true),
+            (MixPurpose::Scene, None) => Some(false),
+            _ => None,
+        };
         let versao = self.versao_projeto.load(Ordering::SeqCst);
-        if editor && *trava(&self.mix) == MixCarregada::Editor(versao) {
-            return Ok(motor);
+        if let Some(com) = cache {
+            if *trava(&self.mix) == MixCarregada::Editor(versao, com) {
+                return Ok(motor);
+            }
         }
         let (plano, loader) = {
             let g = trava(&self.projeto);
@@ -598,16 +719,27 @@ impl App {
             }
         };
         motor.load_mix(Arc::new(amostras));
-        *trava(&self.mix) = if editor {
-            MixCarregada::Editor(versao)
-        } else {
-            MixCarregada::Outra
+        *trava(&self.mix) = match cache {
+            Some(com) => MixCarregada::Editor(versao, com),
+            None => MixCarregada::Outra,
         };
         Ok(motor)
     }
 
-    pub fn tocar(self: &Arc<Self>, de_ms: Ms, ate_ms: Option<Ms>) -> Resultado<()> {
-        let motor = self.carregar_mix(MixPurpose::Editor)?;
+    /// Toca a cena. `com_gravacoes`: estreia e nota (takes ativos no lugar da voz
+    /// original); o editor toca a cena sem gravações.
+    pub fn tocar(
+        self: &Arc<Self>,
+        de_ms: Ms,
+        ate_ms: Option<Ms>,
+        com_gravacoes: bool,
+    ) -> Resultado<()> {
+        let finalidade = if com_gravacoes {
+            MixPurpose::Editor
+        } else {
+            MixPurpose::Scene
+        };
+        let motor = self.carregar_mix(finalidade)?;
         motor.play(de_ms, ate_ms);
         Ok(())
     }

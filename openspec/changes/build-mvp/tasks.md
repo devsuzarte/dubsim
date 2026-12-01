@@ -58,3 +58,13 @@
 - [x] 9.4 Tela de estreia (tocar para todos, maximizar, rever, "Ver resultado") e nota só com "Salvar vídeo" e "Dublar de novo"; verificar com Vitest (RF-EXP-08, RF-EXP-03)
 - [x] 9.5 Nova rodada descarta os takes anteriores; verificar com `rf_dub_12_nova_rodada_descarta_os_takes` e o teste de ponta a ponta (RF-DUB-12)
 - [ ] 9.6 (Windows, 2 PCs) estreia tocando junto nos dois PCs; verificar a olho
+
+## 10. Rede, falas como camadas e biblioteca (pedido de 30/11/2026, noite)
+
+- [x] 10.1 Host responde ao "entrar" antes de mandar o pacote da cena; descoberta por pergunta/resposta em todas as interfaces; endereços reais primeiro; verificar com `tests/contrato_lan.rs` e o teste LAN do `src-tauri` (RF-LAN-02)
+- [x] 10.2 "Liberar no Firewall" (Windows, com UAC) na sala do host (RF-LAN-13)
+- [ ] 10.3 (Windows, 2 PCs) entrar pelo código com a rede como "Pública" antes e depois de liberar; verificar a olho
+- [x] 10.4 Fala = clipe na camada F do personagem, ferramenta Marcar fala (F); verificar com `rf_edt_18_*` (RF-EDT-18, RF-EDT-14)
+- [x] 10.5 Faixa de áudio extra (instrumental); verificar com `rf_edt_19_*` (RF-EDT-19)
+- [x] 10.6 Personagens: renomear e excluir; editor sem takes; verificar com Vitest (RF-EDT-20, RF-EDT-01)
+- [x] 10.7 Biblioteca: botão direito (editar, renomear, remover); "Importar vídeo" e "Criar novo vídeo"; "Hospedar sala" e "Entrar em sala"; verificar com Vitest (RF-PRJ-12, RF-PRJ-13)

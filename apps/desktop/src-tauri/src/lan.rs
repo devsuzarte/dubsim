@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -67,14 +67,24 @@ fn para_bytes(m: &MensagemHost) -> Vec<u8> {
 }
 
 /// Endereço IPv4 desta máquina na rede local (sem enviar pacotes).
-fn ip_local() -> String {
-    UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| {
-            s.connect("192.168.255.255:9")?;
-            s.local_addr()
-        })
-        .map(|a| a.ip().to_string())
-        .unwrap_or_else(|_| "127.0.0.1".into())
+/// Endereços deste PC que os amigos podem digitar, o mais provável primeiro
+/// (interfaces reais antes das virtuais como Hyper-V/WSL/VPN).
+fn ips_locais() -> Vec<String> {
+    let todos = discovery::local_ipv4s();
+    let reais: Vec<String> = todos
+        .iter()
+        .filter(|a| !a.virtual_hint)
+        .map(|a| a.ip.to_string())
+        .collect();
+    if !reais.is_empty() {
+        return reais;
+    }
+    let v: Vec<String> = todos.iter().map(|a| a.ip.to_string()).collect();
+    if v.is_empty() {
+        vec!["127.0.0.1".into()]
+    } else {
+        v
+    }
 }
 
 // ====================================================================== anfitrião
@@ -94,6 +104,7 @@ pub struct HostLan {
     info: InfoSalaLan,
     parar: AtomicBool,
     _anuncio: Mutex<Option<discovery::AnnounceHandle>>,
+    _resposta: Mutex<Option<discovery::AnnounceHandle>>,
 }
 
 impl HostLan {
@@ -117,7 +128,10 @@ impl HostLan {
             .map_err(|e| format!("Não foi possível abrir a sala na rede: {e}"))?;
         let porta = rede.local_addr().port();
         let codigo = room_code();
+        // anúncio para todas as interfaces + resposta direta a quem pergunta pelo código
         let anuncio = discovery::announce(&codigo, porta).ok();
+        let resposta = discovery::respond(&codigo, porta).ok();
+        let ips = ips_locais();
         let (mut sessao, _) = HostSession::new(
             id,
             script,
@@ -139,11 +153,13 @@ impl HostLan {
             estreia_tocada: AtomicBool::new(false),
             info: InfoSalaLan {
                 codigo,
-                endereco: ip_local(),
+                endereco: ips[0].clone(),
+                enderecos: ips,
                 porta,
             },
             parar: AtomicBool::new(false),
             _anuncio: Mutex::new(anuncio),
+            _resposta: Mutex::new(resposta),
         });
         let h = host.clone();
         thread::spawn(move || h.bombear());
@@ -168,6 +184,7 @@ impl HostLan {
         self.descarregar();
         self.parar.store(true, Ordering::SeqCst);
         *trava(&self._anuncio) = None;
+        *trava(&self._resposta) = None;
         let _ = fs::remove_file(&self.pacote);
         let _ = fs::remove_file(self.pacote.with_extension("final.dub"));
     }
@@ -246,6 +263,10 @@ impl HostLan {
                 };
                 trava(&self.enviados).entry(de.clone()).or_insert(0);
                 if r.is_ok() && entrou {
+                    // primeiro a sala (eventos, pequenos), depois a cena (pacote grande):
+                    // o transporte entrega em ordem, e o vídeo da cena levaria muitos
+                    // segundos na frente da resposta ao "entrar" (bug de 30/11/2026)
+                    self.descarregar();
                     self.enviar_pacote(de);
                 }
                 r.err().map(|rej| (seq, rej))
@@ -427,10 +448,10 @@ fn resolver_alvo(alvo: &str) -> Resultado<SocketAddr> {
             .map_err(|_| format!("Endereço inválido: «{alvo}»."));
     }
     let codigo = alvo.to_uppercase();
-    discovery::find(&codigo, Duration::from_secs(4))
+    discovery::find(&codigo, Duration::from_secs(5))
         .map_err(|e| format!("Não foi possível procurar salas na rede: {e}"))?
         .ok_or_else(|| {
-            format!("Nenhuma sala «{codigo}» encontrada na rede. Confira o código ou digite o endereço do anfitrião (ex.: 192.168.0.10:{PORTA_PADRAO}).")
+            format!("Nenhuma sala «{codigo}» encontrada na rede. Confira o código e se os dois PCs estão na mesma rede. No PC de quem hospeda, use \"Liberar no Firewall\" na sala; ou digite o endereço que aparece lá (ex.: 192.168.0.10:{PORTA_PADRAO}).")
         })
 }
 
@@ -442,8 +463,9 @@ impl ClienteLan {
             .map(|d| d.as_nanos() % 1_000_000_007)
             .unwrap_or_default();
         let id = ParticipantId::new(format!("p{sufixo:x}"));
-        let rede = LanTransport::join(id.clone(), endereco)
-            .map_err(|e| format!("Não foi possível conectar ao anfitrião {endereco}: {e}"))?;
+        let rede = LanTransport::join(id.clone(), endereco).map_err(|e| {
+            format!("Não foi possível conectar ao anfitrião em {endereco} ({e}). No PC de quem hospeda, use \"Liberar no Firewall\" na sala e tente de novo.")
+        })?;
         let pasta = app.pastas.dados.join("lan").join(id.as_str());
         fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
         let cliente = Arc::new(Self {
@@ -460,6 +482,7 @@ impl ClienteLan {
             info: InfoSalaLan {
                 codigo: alvo.to_uppercase(),
                 endereco: endereco.ip().to_string(),
+                enderecos: vec![endereco.ip().to_string()],
                 porta: endereco.port(),
             },
         });

@@ -1,13 +1,17 @@
-// Tela 1 · Início — revisão de 30/11/2026: a cena a dublar é escolhida aqui, na biblioteca
-// (projetos salvos: importados de MP4 ou .dub, editados ou gravados). Para cada cena:
-// dublar sozinho, dublar com amigos (mesmo PC e rede juntos) ou editar. Sem o card de
-// desafio. Núcleo: biblioteca, abrirProjeto, importarMp4, importarPacote, iniciarSessao.
-import { useEffect, useRef, useState } from "react";
+// Tela 1 · Início — revisões de 30/11/2026: a cena a dublar é escolhida aqui, na biblioteca.
+// - "Importar vídeo": um pacote .dub entra na biblioteca;
+// - "Criar novo vídeo": a partir de um MP4 ou de um .dub, abre direto no editor;
+// - botão direito numa cena (ou o botão ⋯): editar, renomear ou remover;
+// - "Dublar sozinho" e, sob "Multijogador", "Hospedar sala" e "Entrar em sala".
+// Núcleo: biblioteca, abrirProjeto, importarMp4, importarPacote, renomearCena,
+// removerDaBiblioteca, iniciarSessao.
+import { useEffect, useRef, useState, type MouseEvent as ME } from "react";
 import { useAcao, useApp } from "../estado/contexto";
 import { jogadoresDoModo, prepararSozinho } from "../estado/sessao";
 import { useEntradaEscalonada, useTituloRevelado } from "../animacao/ganchos";
 import { Aviso } from "../componentes/Basicos";
 import { Icone } from "../componentes/Icone";
+import { Modal } from "../componentes/Modal";
 import type { ProjetoAberto, ProjetoResumo } from "../tipos/projeto";
 import { COR, corDaClassificacao } from "../util/cores";
 import { mmss, sigla } from "../util/formato";
@@ -19,6 +23,10 @@ export function Inicio() {
   const [escolhida, setEscolhida] = useState<string | null>(null);
   const { rodar, erro, setErro, ocupado } = useAcao();
   const [importando, setImportando] = useState(false);
+  const [criar, setCriar] = useState(false);
+  const [menu, setMenu] = useState<{ pasta: string; x: number; y: number } | null>(null);
+  const [renomear, setRenomear] = useState<{ pasta: string; nome: string } | null>(null);
+  const [remover, setRemover] = useState<ProjetoResumo | null>(null);
   const titulo = useRef<HTMLHeadingElement | null>(null);
   const raiz = useRef<HTMLDivElement | null>(null);
 
@@ -48,18 +56,22 @@ export function Inicio() {
     return p;
   }
 
-  async function importarMp4() {
-    const caminho = await rodar(() => nucleo.escolherArquivoMp4());
-    if (!caminho) return;
-    setImportando(true);
-    const p = await rodar(() => nucleo.importarMp4(caminho));
-    setImportando(false);
-    if (!p) return;
-    definirProjeto(p);
-    navegar({ nome: "editor" });
-  }
+  const resumoDe = (p: ProjetoAberto): ProjetoResumo => ({
+    pasta: p.pasta,
+    nome: p.projeto.name,
+    duracao_ms: p.projeto.duration_ms,
+    personagens: p.projeto.characters.length,
+    falas: p.projeto.lines.length,
+    classificacao: null,
+    atualizado_em_ms: Date.now(),
+  });
+  const naBiblioteca = (p: ProjetoAberto) => {
+    setBiblioteca((b) => [resumoDe(p), ...(b ?? []).filter((x) => x.pasta !== p.pasta)]);
+    setEscolhida(p.pasta);
+  };
 
-  async function abrirPacote() {
+  /** "Importar vídeo": o pacote .dub entra na biblioteca, pronto para dublar. */
+  async function importarVideo() {
     const caminho = await rodar(() => nucleo.escolherArquivoDub());
     if (!caminho) return;
     setImportando(true);
@@ -67,12 +79,71 @@ export function Inicio() {
     setImportando(false);
     if (!p) return;
     definirProjeto(p);
-    setBiblioteca((b) => [
-      { pasta: p.pasta, nome: p.projeto.name, duracao_ms: p.projeto.duration_ms, personagens: p.projeto.characters.length, falas: p.projeto.lines.length, classificacao: null, atualizado_em_ms: Date.now() },
-      ...(b ?? []).filter((x) => x.pasta !== p.pasta),
-    ]);
-    setEscolhida(p.pasta);
+    naBiblioteca(p);
   }
+
+  /** "Criar novo vídeo": a partir de um MP4 ou de um .dub, direto no editor. */
+  async function criarDe(origem: "mp4" | "dub") {
+    const caminho = await rodar(() => (origem === "mp4" ? nucleo.escolherArquivoMp4() : nucleo.escolherArquivoDub()));
+    if (!caminho) return;
+    setCriar(false);
+    setImportando(true);
+    const p = await rodar(() => (origem === "mp4" ? nucleo.importarMp4(caminho) : nucleo.importarPacote(caminho)));
+    setImportando(false);
+    if (!p) return;
+    definirProjeto(p);
+    navegar({ nome: "editor" });
+  }
+
+  function abrirMenu(e: ME, pasta: string) {
+    e.preventDefault();
+    setEscolhida(pasta);
+    setMenu({ pasta, x: e.clientX, y: e.clientY });
+  }
+
+  async function confirmarRenomear() {
+    if (!renomear) return;
+    const nome = renomear.nome.trim();
+    if (!nome) return;
+    const ok = await rodar(async () => {
+      await nucleo.renomearCena(renomear.pasta, nome);
+      return true;
+    });
+    if (!ok) return;
+    setBiblioteca((b) => (b ?? []).map((x) => (x.pasta === renomear.pasta ? { ...x, nome } : x)));
+    if (app.projeto?.pasta === renomear.pasta) definirProjeto({ ...app.projeto, projeto: { ...app.projeto.projeto, name: nome } });
+    setRenomear(null);
+  }
+
+  async function confirmarRemover() {
+    if (!remover) return;
+    const pasta = remover.pasta;
+    const ok = await rodar(async () => {
+      await nucleo.removerDaBiblioteca(pasta);
+      return true;
+    });
+    if (!ok) return;
+    const resto = (biblioteca ?? []).filter((x) => x.pasta !== pasta);
+    setBiblioteca(resto);
+    if (escolhida === pasta) setEscolhida(resto[0]?.pasta ?? null);
+    if (app.projeto?.pasta === pasta) definirProjeto(null);
+    setRemover(null);
+  }
+
+  // fecha o menu de contexto com clique fora, rolagem ou Esc
+  useEffect(() => {
+    if (!menu) return;
+    const fechar = () => setMenu(null);
+    const tecla = (e: KeyboardEvent) => e.key === "Escape" && setMenu(null);
+    window.addEventListener("pointerdown", fechar);
+    window.addEventListener("scroll", fechar, true);
+    window.addEventListener("keydown", tecla);
+    return () => {
+      window.removeEventListener("pointerdown", fechar);
+      window.removeEventListener("scroll", fechar, true);
+      window.removeEventListener("keydown", tecla);
+    };
+  }, [menu]);
 
   async function dublarSozinho(pasta: string) {
     const p = await abrir(pasta);
@@ -87,7 +158,7 @@ export function Inicio() {
     navegar({ nome: "estudio" });
   }
 
-  async function dublarComAmigos(pasta: string) {
+  async function hospedarSala(pasta: string) {
     if (await abrir(pasta)) navegar({ nome: "sala", aba: "amigos" });
   }
 
@@ -137,14 +208,11 @@ export function Inicio() {
             </h1>
           </div>
           <div className="heroi__acoes">
-            <button type="button" className="botao botao--contorno" onClick={importarMp4} disabled={importando}>
-              <Icone nome="enviar" tamanho={16} /> {importando ? "Importando…" : "Importar vídeo MP4"}
+            <button type="button" className="botao botao--contorno" onClick={() => void importarVideo()} disabled={importando}>
+              <Icone nome="pacote" tamanho={16} /> {importando ? "Importando…" : "Importar vídeo"}
             </button>
-            <button type="button" className="botao botao--contorno" onClick={abrirPacote} disabled={importando}>
-              <Icone nome="pacote" tamanho={16} /> Abrir pacote .dub
-            </button>
-            <button type="button" className="botao botao--contorno" onClick={() => navegar({ nome: "sala", aba: "entrar" })}>
-              <Icone nome="entrar" tamanho={16} /> Entrar numa sala
+            <button type="button" className="botao botao--laranja" onClick={() => setCriar(true)} disabled={importando}>
+              <Icone nome="mais" tamanho={16} /> Criar novo vídeo
             </button>
           </div>
         </section>
@@ -158,13 +226,13 @@ export function Inicio() {
             </h2>
             {biblioteca === null && <p className="texto-suave">Carregando…</p>}
             {biblioteca?.length === 0 && (
-              <p className="texto-suave">Nenhuma cena ainda. Importe um MP4 ou abra um pacote .dub.</p>
+              <p className="texto-suave">Nenhuma cena ainda. Use "Importar vídeo" (.dub) ou "Criar novo vídeo".</p>
             )}
             <ul className="cenas" role="listbox" aria-label="Cenas da biblioteca">
               {biblioteca?.map((r) => {
                 const sel = r.pasta === escolhida;
                 return (
-                  <li key={r.pasta} className="js-entrada">
+                  <li key={r.pasta} className="js-entrada cena__item" onContextMenu={(e) => abrirMenu(e, r.pasta)}>
                     <button
                       type="button"
                       role="option"
@@ -186,6 +254,20 @@ export function Inicio() {
                       <span className="cena__nota" style={{ color: r.classificacao ? corDaClassificacao(r.classificacao) : COR.secundario }}>
                         {r.classificacao ?? "—"}
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="icone-botao cena__mais"
+                      aria-label={`Opções de ${r.nome}`}
+                      title="Editar, renomear ou remover"
+                      onClick={(e) => {
+                        const b = e.currentTarget.getBoundingClientRect();
+                        setEscolhida(r.pasta);
+                        setMenu({ pasta: r.pasta, x: b.left, y: b.bottom + 4 });
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
+                      <Icone nome="mais_opcoes" tamanho={18} />
                     </button>
                   </li>
                 );
@@ -217,28 +299,139 @@ export function Inicio() {
                     <span className="modo__texto">Você grava todas as falas, no seu ritmo.</span>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="modo modo--amigos"
-                  onClick={() => void dublarComAmigos(cena.pasta)}
-                  disabled={!prontaParaDublar || ocupado}
-                >
-                  <Icone nome="dupla" tamanho={22} />
-                  <span className="modo__textos">
-                    <span className="modo__nome">Dublar com amigos</span>
-                    <span className="modo__texto">No mesmo PC e pela rede, cada um com seu personagem.</span>
-                  </span>
-                </button>
-                <button type="button" className="botao botao--fantasma" onClick={() => void editar(cena.pasta)} disabled={ocupado}>
-                  <Icone nome="editar" tamanho={16} /> Editar cena
-                </button>
+                <p className="texto-suave texto-mini">Botão direito na cena para editar, renomear ou remover.</p>
               </>
             ) : (
               <p className="texto-suave">Escolha uma cena na biblioteca.</p>
             )}
+            <div className="multijogador">
+              <span className="rotulo">MULTIJOGADOR</span>
+              <div className="multijogador__botoes">
+                <button
+                  type="button"
+                  className="modo modo--amigos modo--compacto"
+                  onClick={() => cena && void hospedarSala(cena.pasta)}
+                  disabled={!prontaParaDublar || ocupado}
+                  title={prontaParaDublar ? "Abre uma sala com a cena escolhida" : "Escolha uma cena com falas"}
+                >
+                  <Icone nome="rede" tamanho={20} />
+                  <span className="modo__nome">Hospedar sala</span>
+                </button>
+                <button
+                  type="button"
+                  className="modo modo--entrar modo--compacto"
+                  onClick={() => navegar({ nome: "sala", aba: "entrar" })}
+                  disabled={ocupado}
+                  title="Entrar na sala de um amigo com o código"
+                >
+                  <Icone nome="entrar" tamanho={20} />
+                  <span className="modo__nome">Entrar em sala</span>
+                </button>
+              </div>
+            </div>
           </aside>
         </div>
       </main>
+
+      {menu && (
+        <div
+          className="menu-contexto"
+          role="menu"
+          style={{ left: Math.min(menu.x, window.innerWidth - 220), top: Math.min(menu.y, window.innerHeight - 160) }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-contexto__item"
+            autoFocus
+            onClick={() => {
+              const pasta = menu.pasta;
+              setMenu(null);
+              void editar(pasta);
+            }}
+          >
+            <Icone nome="editar" tamanho={16} /> Editar cena
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-contexto__item"
+            onClick={() => {
+              const r = biblioteca?.find((x) => x.pasta === menu.pasta);
+              setMenu(null);
+              if (r) setRenomear({ pasta: r.pasta, nome: r.nome });
+            }}
+          >
+            <Icone nome="ajustes" tamanho={16} /> Renomear
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-contexto__item menu-contexto__item--perigo"
+            onClick={() => {
+              const r = biblioteca?.find((x) => x.pasta === menu.pasta);
+              setMenu(null);
+              if (r) setRemover(r);
+            }}
+          >
+            <Icone nome="excluir" tamanho={16} /> Remover da biblioteca
+          </button>
+        </div>
+      )}
+
+      <Modal titulo="Criar novo vídeo" aberto={criar} aoFechar={() => setCriar(false)} largura="estreita">
+        <p className="texto-suave texto-pequeno">De onde vem o vídeo? Ele abre no editor para você separar as vozes e marcar as falas.</p>
+        <button type="button" className="opcao-grande" onClick={() => void criarDe("mp4")} disabled={importando}>
+          <Icone nome="enviar" tamanho={22} />
+          <span className="modo__textos">
+            <span className="modo__nome">Usar um MP4</span>
+            <span className="modo__texto">Um vídeo qualquer, com o áudio original.</span>
+          </span>
+        </button>
+        <button type="button" className="opcao-grande" onClick={() => void criarDe("dub")} disabled={importando}>
+          <Icone nome="pacote" tamanho={22} />
+          <span className="modo__textos">
+            <span className="modo__nome">Usar um pacote .dub</span>
+            <span className="modo__texto">Parte de uma cena pronta (sua ou de um amigo) e cria uma cópia para editar.</span>
+          </span>
+        </button>
+      </Modal>
+
+      <Modal titulo="Renomear cena" aberto={renomear !== null} aoFechar={() => setRenomear(null)} largura="estreita">
+        <form
+          className="form-inline"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void confirmarRenomear();
+          }}
+        >
+          <label className="campo">
+            <span className="campo__rotulo">Nome da cena</span>
+            <input className="entrada" value={renomear?.nome ?? ""} onChange={(e) => renomear && setRenomear({ ...renomear, nome: e.target.value })} autoFocus />
+          </label>
+          <div className="linha-botoes">
+            <button type="submit" className="botao botao--laranja botao--pequeno" disabled={!renomear?.nome.trim() || ocupado}>
+              Salvar nome
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal titulo="Remover da biblioteca" aberto={remover !== null} aoFechar={() => setRemover(null)} largura="estreita">
+        <p>
+          Remover <strong>{remover?.nome}</strong>? A pasta da cena é apagada do computador, com o vídeo, as edições e as
+          gravações. Não dá para desfazer.
+        </p>
+        <div className="linha-botoes">
+          <button type="button" className="botao botao--perigo botao--pequeno" onClick={() => void confirmarRemover()} disabled={ocupado}>
+            Remover
+          </button>
+          <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => setRemover(null)}>
+            Cancelar
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }

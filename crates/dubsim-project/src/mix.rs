@@ -34,8 +34,11 @@ pub const MUTE_MARGIN_MS: Ms = 150;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MixPurpose {
-    /// Prévia do editor: respeita mudo/solo; takes ativos tocam.
+    /// Prévia com as gravações: respeita mudo/solo; takes ativos tocam (estreia).
     Editor,
+    /// A cena como está no editor, sem gravações (o editor não mostra takes desde
+    /// 30/11/2026): respeita mudo/solo; nenhum take toca nem cala a voz original.
+    Scene,
     /// Tudo, com a voz original (ensaio, RF-DUB-04).
     Rehearsal { line: LineId },
     /// Sem a voz do personagem da fala (RF-DUB-04).
@@ -99,7 +102,7 @@ impl Project {
         };
         // Fala com take ativo: o take substitui a voz original na prévia do editor, na
         // gravação das outras falas e na exportação (decisão da Integração, 29/11/2026).
-        if !matches!(purpose, MixPurpose::Rehearsal { .. }) {
+        if !matches!(purpose, MixPurpose::Rehearsal { .. } | MixPurpose::Scene) {
             for line in &self.lines {
                 let guia =
                     matches!(&purpose, MixPurpose::RecordingWithGuide { line: r } if r == &line.id);
@@ -115,7 +118,7 @@ impl Project {
         let mut items = Vec::new();
         for layer in &self.layers {
             let plays = match purpose {
-                MixPurpose::Editor => !layer.muted && (!any_solo || layer.solo),
+                MixPurpose::Editor | MixPurpose::Scene => !layer.muted && (!any_solo || layer.solo),
                 MixPurpose::Export => !layer.muted,
                 MixPurpose::Rehearsal { .. }
                 | MixPurpose::Recording { .. }
@@ -164,7 +167,7 @@ impl Project {
                                 && matches!(&l.kind, LayerKind::Character { character } if character == &line.character)
                         })
                 }
-                MixPurpose::Rehearsal { .. } => false,
+                MixPurpose::Rehearsal { .. } | MixPurpose::Scene => false,
                 MixPurpose::Recording { line: recorded }
                 | MixPurpose::RecordingWithGuide { line: recorded } => recorded != &line.id,
                 MixPurpose::Export => true,

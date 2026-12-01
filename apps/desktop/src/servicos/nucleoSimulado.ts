@@ -95,13 +95,14 @@ function demoPonte(): Projeto {
     effects: cadeiaVazia(),
     clips,
   });
-  const clipe = (id: string, source: string, start: number, dur: number): Clipe => ({
+  const clipe = (id: string, source: string, start: number, dur: number, line: string | null = null): Clipe => ({
     id,
     source,
     source_in_ms: start,
     start_ms: start,
     duration_ms: dur,
     gain_db: 0,
+    line,
   });
   return {
     format_version: 1,
@@ -113,17 +114,22 @@ function demoPonte(): Projeto {
       { id: "src-original", file: "audio/original.wav", duration_ms: 180_000, sample_rate: 48_000, channels: 2 },
       { id: "src-fundo", file: "audio/fundo.wav", duration_ms: 180_000, sample_rate: 48_000, channels: 2 },
     ],
+    // RF-EDT-18: cada personagem tem a camada F dele; cada clipe nela é uma fala
     layers: [
-      camada("l-original", "Áudio original", { type: "original" }, [
-        clipe("c-o1", "src-original", 0, 25_200),
-        clipe("c-o2", "src-original", 55_800, 32_400),
-        clipe("c-o3", "src-original", 120_600, 59_400),
-      ]),
       camada("l-capita", "Capitã", { type: "character", character: "capita" }, [
-        clipe("c-c1", "src-original", 25_200, 30_600),
+        clipe("c-c1", "src-original", 27_000, 4_500, "f1"),
+        clipe("c-c2", "src-original", 45_000, 5_000, "f2"),
       ]),
       camada("l-piloto", "Piloto", { type: "character", character: "piloto" }, [
-        clipe("c-p1", "src-original", 88_200, 32_400),
+        clipe("c-p1", "src-original", 92_000, 4_000, "f3"),
+        clipe("c-p2", "src-original", 108_000, 4_500, "f4"),
+      ]),
+      camada("l-original", "Áudio original", { type: "original" }, [
+        clipe("c-o1", "src-original", 0, 27_000),
+        clipe("c-o2", "src-original", 31_500, 13_500),
+        clipe("c-o3", "src-original", 50_000, 42_000),
+        clipe("c-o4", "src-original", 96_000, 12_000),
+        clipe("c-o5", "src-original", 112_500, 67_500),
       ]),
       camada("l-fundo", "Fundo", { type: "background" }, [clipe("c-f1", "src-fundo", 0, 180_000)]),
     ],
@@ -377,6 +383,58 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     }
   };
 
+  /** Camada F do personagem; cria abaixo das outras camadas de personagem se faltar. */
+  const camadaDoPersonagem = (p: Projeto, personagem: string): Camada => {
+    const existente = p.layers.find((l) => l.kind.type === "character" && l.kind.character === personagem);
+    if (existente) return existente;
+    const c = p.characters.find((x) => x.id === personagem);
+    if (!c) throw "Personagem não encontrado.";
+    const ultimo = p.layers.map((l) => l.kind.type).lastIndexOf("character");
+    const nova: Camada = {
+      id: novoId("camada"),
+      name: c.name,
+      kind: { type: "character", character: personagem },
+      volume_db: 0,
+      muted: false,
+      solo: false,
+      effects: cadeiaVazia(),
+      clips: [],
+    };
+    p.layers.splice(ultimo + 1, 0, nova);
+    return nova;
+  };
+  const sobrepoe = (c: Camada, k: Clipe) =>
+    c.clips.some((o) => o.id !== k.id && k.start_ms < o.start_ms + o.duration_ms && o.start_ms < k.start_ms + k.duration_ms);
+  /** RF-EDT-18: a fala acompanha os clipes dela (igual ao Rust). */
+  const sincronizarFalas = (p: Projeto, antes: Projeto) => {
+    const ligadasAntes = new Set(antes.layers.flatMap((l) => l.clips.map((c) => c.line).filter((x): x is string => !!x)));
+    const faixas = new Map<string, { s: number; e: number; ch: string }>();
+    for (const l of p.layers) {
+      if (l.kind.type !== "character") {
+        for (const c of l.clips) c.line = null;
+        continue;
+      }
+      for (const c of l.clips) {
+        if (!c.line) continue;
+        const f = faixas.get(c.line);
+        const fim = c.start_ms + c.duration_ms;
+        if (f) {
+          f.s = Math.min(f.s, c.start_ms);
+          f.e = Math.max(f.e, fim);
+        } else faixas.set(c.line, { s: c.start_ms, e: fim, ch: l.kind.character });
+      }
+    }
+    p.lines = p.lines.filter((l) => faixas.has(l.id) || !ligadasAntes.has(l.id));
+    const ficam = new Set(p.lines.map((l) => l.id));
+    p.takes = p.takes.filter((t) => ficam.has(t.line));
+    for (const k of Object.keys(p.active_takes)) if (!ficam.has(k)) delete p.active_takes[k];
+    for (const l of p.lines) {
+      const f = faixas.get(l.id);
+      if (f) Object.assign(l, { start_ms: f.s, end_ms: f.e, character: f.ch });
+    }
+    p.lines.sort((a, b) => a.start_ms - b.start_ms);
+  };
+
   const aplicar = (p: Projeto, e: Edicao) => {
     switch (e.type) {
       case "split_clip": {
@@ -387,6 +445,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         const esquerda = e.at_ms - k.start_ms;
         const novo: Clipe = {
           ...k,
+          line: k.line ?? null,
           id: novoId("clipe"),
           source_in_ms: k.source_in_ms + esquerda,
           start_ms: e.at_ms,
@@ -408,6 +467,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         const k = clipeDe(de, e.clip);
         de.clips = de.clips.filter((x) => x.id !== e.clip);
         k.start_ms = Math.max(0, Math.min(e.start_ms, p.duration_ms - k.duration_ms));
+        if (sobrepoe(para, k)) throw `O clipe ficaria por cima de outro na camada «${para.name}». Escolha um espaço livre.`;
         para.clips.push(k);
         para.clips.sort((a, b) => a.start_ms - b.start_ms);
         return;
@@ -478,19 +538,72 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         let n = 2;
         while (p.characters.some((c) => c.id === id)) id = `${base}-${n++}`;
         p.characters.push({ id, name: nome });
+        camadaDoPersonagem(p, id);
         return;
       }
       case "rename_character": {
         const c = p.characters.find((x) => x.id === e.character);
         if (!c) throw "Personagem não encontrado.";
-        c.name = e.name;
+        if (!e.name.trim()) throw "O nome não pode ficar vazio.";
+        for (const l of p.layers)
+          if (l.kind.type === "character" && l.kind.character === c.id && l.name === c.name) l.name = e.name.trim();
+        c.name = e.name.trim();
         return;
       }
-      case "delete_character":
-        if (p.lines.some((l) => l.character === e.character))
-          throw "Exclua as falas do personagem antes de excluí-lo.";
-        p.characters = p.characters.filter((c) => c.id !== e.character);
+      case "delete_character": {
+        const c = p.characters.find((x) => x.id === e.character);
+        if (!c) throw "Personagem não encontrado.";
+        const falas = new Set(p.lines.filter((l) => l.character === c.id).map((l) => l.id));
+        p.lines = p.lines.filter((l) => !falas.has(l.id));
+        p.takes = p.takes.filter((t) => !falas.has(t.line));
+        for (const k of Object.keys(p.active_takes)) if (falas.has(k)) delete p.active_takes[k];
+        for (const l of p.layers)
+          if (l.kind.type === "character" && l.kind.character === c.id) {
+            l.kind = { type: "original" };
+            l.name = `Áudio · ${c.name}`;
+            for (const k of l.clips) k.line = null;
+          }
+        p.layers = p.layers.filter((l) => !(l.name === `Áudio · ${c.name}` && l.clips.length === 0));
+        p.characters = p.characters.filter((x) => x.id !== c.id);
         return;
+      }
+      case "rename_project":
+        if (!e.name.trim()) throw "O nome não pode ficar vazio.";
+        p.name = e.name.trim();
+        return;
+      case "mark_line": {
+        validarFala(p, e.start_ms, e.end_ms);
+        const ch = p.characters.find((x) => x.id === e.character);
+        if (!ch) throw "Escolha um personagem para a fala.";
+        const alvo = camadaDoPersonagem(p, e.character);
+        const origem = camadaDe(p, e.layer);
+        const linha = novoId("fala");
+        const fica: Clipe[] = [];
+        const vai: Clipe[] = [];
+        for (const k of origem.clips) {
+          const ks = k.start_ms;
+          const ke = k.start_ms + k.duration_ms;
+          if (ke <= e.start_ms || ks >= e.end_ms) {
+            fica.push(k);
+            continue;
+          }
+          if (ks < e.start_ms) fica.push({ ...k, duration_ms: e.start_ms - ks });
+          const ms = Math.max(ks, e.start_ms);
+          const me = Math.min(ke, e.end_ms);
+          vai.push({ ...k, id: ks < e.start_ms ? novoId("clipe") : k.id, source_in_ms: k.source_in_ms + (ms - ks), start_ms: ms, duration_ms: me - ms, line: linha });
+          if (ke > e.end_ms) fica.push({ ...k, id: novoId("clipe"), source_in_ms: k.source_in_ms + (e.end_ms - ks), start_ms: e.end_ms, duration_ms: ke - e.end_ms });
+        }
+        if (vai.length === 0) throw `Não há áudio na camada «${origem.name}» nesse trecho. Selecione um trecho com som.`;
+        origem.clips = fica.sort((a, b) => a.start_ms - b.start_ms);
+        for (const k of vai) {
+          if (sobrepoe(alvo, k)) throw `Já existe áudio de «${ch.name}» nesse trecho da camada dele.`;
+          alvo.clips.push(k);
+        }
+        alvo.clips.sort((a, b) => a.start_ms - b.start_ms);
+        p.lines.push({ id: linha, character: e.character, start_ms: e.start_ms, end_ms: e.end_ms, text: e.text });
+        p.lines.sort((a, b) => a.start_ms - b.start_ms);
+        return;
+      }
       case "add_line":
         if (!p.characters.some((c) => c.id === e.character)) throw "Escolha um personagem para a fala.";
         validarFala(p, e.start_ms, e.end_ms);
@@ -501,6 +614,18 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         const l = p.lines.find((x) => x.id === e.line);
         if (!l) throw "Fala não encontrada.";
         validarFala(p, e.start_ms, e.end_ms);
+        if (l.character !== e.character) {
+          const levar = p.layers.flatMap((c) => c.clips.filter((k) => k.line === l.id));
+          if (levar.length) {
+            for (const c of p.layers) c.clips = c.clips.filter((k) => k.line !== l.id);
+            const alvo = camadaDoPersonagem(p, e.character);
+            for (const k of levar) {
+              if (sobrepoe(alvo, k)) throw `Já existe áudio nesse trecho da camada «${alvo.name}».`;
+              alvo.clips.push(k);
+            }
+            alvo.clips.sort((a, b) => a.start_ms - b.start_ms);
+          }
+        }
         Object.assign(l, { character: e.character, start_ms: e.start_ms, end_ms: e.end_ms, text: e.text });
         p.lines.sort((a, b) => a.start_ms - b.start_ms);
         return;
@@ -508,6 +633,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       case "delete_line":
         if (p.active_takes[e.line]) throw "Esta fala tem take escolhido; remova a escolha de take antes de excluí-la.";
         p.lines = p.lines.filter((l) => l.id !== e.line);
+        for (const c of p.layers) for (const k of c.clips) if (k.line === e.line) k.line = null;
         return;
       case "move_take": {
         const t = takeDe(p, e.take);
@@ -832,6 +958,40 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       relogio.posicao = 0;
       return aberto(atual);
     },
+    async removerDaBiblioteca(pasta) {
+      if (!documentos.has(pasta)) throw "Essa cena não existe mais.";
+      documentos.delete(pasta);
+      if (atual?.pasta === pasta) atual = null;
+    },
+    async renomearCena(pasta, nome) {
+      const d = documentos.get(pasta);
+      if (!d) throw "Essa cena não existe mais.";
+      if (!nome.trim()) throw "O nome não pode ficar vazio.";
+      d.projeto.name = nome.trim();
+      d.atualizado = Date.now();
+    },
+    async importarAudio(caminho) {
+      const d = exigirAberto();
+      const nome = (caminho.split(/[\\/]/).pop() ?? "audio").replace(/\.[^.]+$/, "");
+      const antes = clonar(d.projeto);
+      const id = novoId("audio");
+      const dur = 150_000;
+      d.projeto.sources.push({ id, file: `midia/${id}.wav`, duration_ms: dur, sample_rate: 48_000, channels: 2 });
+      d.projeto.layers.push({
+        id: novoId("camada"),
+        name: nome,
+        kind: { type: "background" },
+        volume_db: 0,
+        muted: false,
+        solo: false,
+        effects: cadeiaVazia(),
+        clips: [{ id: novoId("clipe"), source: id, source_in_ms: 0, start_ms: 0, duration_ms: Math.min(dur, d.projeto.duration_ms), gain_db: 0, line: null }],
+      });
+      d.desfazer.push(antes);
+      d.refazer = [];
+      d.alterado = true;
+      return aberto(d);
+    },
     async exportarPacote(destino, incluirGravacoes) {
       exigirAberto();
       pacotesExportados.push({ destino, incluirGravacoes });
@@ -840,6 +1000,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       const d = exigirAberto();
       const copia = clonar(d.projeto);
       aplicar(copia, clonar(edicao));
+      sincronizarFalas(copia, d.projeto);
       d.desfazer.push(d.projeto);
       if (d.desfazer.length > 100) d.desfazer.shift();
       d.refazer = [];
@@ -956,7 +1117,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       tentativas.clear();
       lan = null;
       if (modo === "lan_host") {
-        lan = { codigo: "SIMULA", endereco: "192.0.2.10", porta: 47_820 };
+        lan = { codigo: "SIMULA", endereco: "192.0.2.10", enderecos: ["192.0.2.10"], porta: 47_820 };
         const id = sessao.view.session_id;
         depois(2000, () => {
           if (!sessao || sessao.view.session_id !== id || sessao.view.state === "closed") return;
@@ -999,13 +1160,19 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         regravacoes: 0,
         resultado: null,
       };
-      lan = { codigo: c, endereco: "192.0.2.10", porta: 47_820 };
+      lan = { codigo: c, endereco: "192.0.2.10", enderecos: ["192.0.2.10"], porta: 47_820 };
       canal.projeto.emitir(aberto(atual));
       return clonar(sessao.view);
     },
     async infoSalaLan() {
       return lan ? { ...lan } : null;
+    },    async firewallLiberado() {
+      return null;
     },
+    async liberarFirewall() {
+      throw "Só é preciso no Windows.";
+    },
+
     async comandoSessao(participante, comando) {
       return comandoSessao(participante, comando);
     },
@@ -1138,6 +1305,9 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     },
     async escolherArquivoDub() {
       return "/simulado/Downloads/cena-dos-amigos.dub";
+    },
+    async escolherArquivoAudio() {
+      return "/simulado/Músicas/instrumental.mp3";
     },
     async escolherPastaProjeto() {
       return `${PASTA_BASE}/demo-ponte`;

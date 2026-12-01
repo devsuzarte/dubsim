@@ -77,6 +77,10 @@ pub enum Edit {
         layer: LayerId,
         effects: CadeiaConfig,
     },
+    /// Renomeia a cena (nome mostrado na biblioteca).
+    RenameProject {
+        name: String,
+    },
     /// Cria personagem; o id é derivado do nome (sem acentos, minúsculo, único).
     AddCharacter {
         name: String,
@@ -88,6 +92,15 @@ pub enum Edit {
     /// Recusada se o personagem ainda tiver falas.
     DeleteCharacter {
         character: CharacterId,
+    },
+    /// Marca a fala a partir do áudio (RF-EDT-18): o trecho `[start_ms, end_ms)` da
+    /// camada `layer` vai para a camada do personagem (criada se faltar) e vira a fala.
+    MarkLine {
+        layer: LayerId,
+        start_ms: Ms,
+        end_ms: Ms,
+        character: CharacterId,
+        text: String,
     },
     /// Marca uma fala (RF-EDT-14); o id é gerado.
     AddLine {

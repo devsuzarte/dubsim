@@ -27,6 +27,8 @@ export function Sala() {
   const [entradas, setEntradas] = useState<Record<string, string>>({});
   const [alvo, setAlvo] = useState("");
   const [nomeNovo, setNomeNovo] = useState("");
+  // Windows: null = fora do Windows ou desconhecido; false = sem regra (pode bloquear amigos)
+  const [firewall, setFirewall] = useState<boolean | null>(null);
   const raiz = useRef<HTMLDivElement | null>(null);
   const titulo = useRef<HTMLHeadingElement | null>(null);
 
@@ -58,6 +60,26 @@ export function Sala() {
   useEffect(() => {
     if (emSala && !info) void nucleo.infoSalaLan().then(setInfo).catch(() => undefined);
   }, [emSala, info, nucleo]);
+
+  useEffect(() => {
+    if (!souHost) return;
+    let vivo = true;
+    void nucleo
+      .firewallLiberado()
+      .then((f) => vivo && setFirewall(f))
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [souHost, nucleo]);
+
+  async function liberarFirewall() {
+    const ok = await rodar(async () => {
+      await nucleo.liberarFirewall();
+      return true;
+    });
+    if (ok) setFirewall(true);
+  }
 
   useEffect(() => {
     let vivo = true;
@@ -135,7 +157,7 @@ export function Sala() {
     <div className="tela tela--sala" ref={raiz}>
       <header className="topo">
         <BotaoVoltar rotulo="Voltar ao início" aoClicar={() => navegar({ nome: "inicio" })} />
-        <span className="topo__titulo">{aba === "entrar" && !emSala ? "Entrar numa sala" : "Dublar com amigos"}</span>
+        <span className="topo__titulo">{aba === "entrar" && !emSala ? "Entrar em sala" : souHost || aba === "amigos" ? "Hospedar sala" : "Sala"}</span>
         <span className="topo__espaco" />
         {p && emSala && <span className="texto-suave texto-pequeno">Cena: {p.name}</span>}
       </header>
@@ -151,7 +173,7 @@ export function Sala() {
               }}
             >
               <h1 className="titulo-grande" ref={titulo}>
-                Entrar numa sala
+                Entrar em sala
               </h1>
               <p className="texto-suave">Peça o código da sala (ou o endereço) a quem está hospedando. A cena vem junto.</p>
               <label className="campo">
@@ -176,13 +198,27 @@ export function Sala() {
               </div>
               <div className="sala__codigo-bloco">
                 <span className="rotulo">ENDEREÇO</span>
-                <span className="mono">
-                  {info.endereco}:{info.porta}
-                </span>
+                {(info.enderecos?.length ? info.enderecos : [info.endereco]).map((ip) => (
+                  <span key={ip} className="mono">
+                    {ip}:{info.porta}
+                  </span>
+                ))}
               </div>
               <span className="texto-suave texto-pequeno sala__dica">
-                Na rede, os amigos usam "Entrar numa sala" com este código. No mesmo PC, use "Adicionar jogador neste PC".
+                Na rede, os amigos usam "Entrar em sala" com este código (ou o endereço, se o código não achar). No mesmo
+                PC, use "Adicionar jogador neste PC".
               </span>
+              {souHost && firewall === false && (
+                <div className="aviso-leve sala__firewall" role="status">
+                  <span className="texto-pequeno">
+                    O Firewall do Windows pode estar bloqueando seus amigos. Libere a sala uma vez (o Windows pede
+                    confirmação).
+                  </span>
+                  <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => void liberarFirewall()} disabled={ocupado}>
+                    Liberar no Firewall
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

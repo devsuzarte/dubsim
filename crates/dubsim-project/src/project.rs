@@ -98,6 +98,7 @@ impl Project {
             start_ms: 0,
             duration_ms: original.duration_ms,
             gain_db: 0.0,
+            line: None,
         };
         let layer = AudioLayer {
             id: LayerId::new("camada-1"),

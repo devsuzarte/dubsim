@@ -2,6 +2,8 @@
 // Sempre decorativos (aria-hidden): o botão que os contém leva o texto ou o aria-label.
 import type { LucideIcon, LucideProps } from "lucide-react";
 import {
+  MessageSquareText,
+  Music,
   Maximize,
   Minimize,
   ArrowLeft,
@@ -76,6 +78,8 @@ const ICONES = {
   "zoom-menos": ZoomOut,
   midia: Film,
   maximizar: Maximize,
+  musica: Music,
+  fala: MessageSquareText,
   minimizar: Minimize,
   pacote: Package,
   salvar: Save,

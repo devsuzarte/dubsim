@@ -2674,3 +2674,152 @@ input[type="range"] {
 .resultado__lateral .estreia__palco {
   aspect-ratio: 16 / 9;
 }
+
+/* ------------------------------------------------------------ rodada 3 (30/11/2026, tarde) */
+
+/* Início: menu de contexto da biblioteca */
+.cena__item {
+  position: relative;
+}
+.cena__mais {
+  position: absolute;
+  top: 0.375rem;
+  right: 0.375rem;
+  width: 2rem;
+  height: 2rem;
+  opacity: 0;
+  background: var(--sup2);
+}
+.cena__item:hover .cena__mais,
+.cena__mais:focus-visible,
+.cena--escolhida + .cena__mais {
+  opacity: 1;
+}
+.menu-contexto {
+  position: fixed;
+  z-index: 70;
+  min-width: 13rem;
+  padding: 0.375rem;
+  border-radius: 0.75rem;
+  background: var(--sup2);
+  border: 1px solid var(--borda2);
+  box-shadow: 0 1rem 2.5rem rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+}
+.menu-contexto__item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 0.625rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--texto);
+  text-align: left;
+  font-size: 0.875rem;
+}
+.menu-contexto__item:hover,
+.menu-contexto__item:focus-visible {
+  background: var(--sup3);
+}
+.menu-contexto__item--perigo {
+  color: var(--erro);
+}
+.opcao-grande {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  width: 100%;
+  padding: 0.875rem 1rem;
+  border-radius: 0.875rem;
+  border: 1px solid var(--borda2);
+  background: var(--sup2);
+  color: var(--texto);
+  text-align: left;
+}
+.opcao-grande:not(:disabled):hover {
+  border-color: var(--laranja);
+}
+.multijogador {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid var(--borda);
+}
+.multijogador__botoes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+.modo--compacto {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.875rem;
+}
+.modo--compacto .modo__nome {
+  font-size: 1rem;
+}
+.modo--entrar {
+  background: var(--sup3);
+  color: var(--texto);
+  border: 1px solid var(--borda2);
+}
+
+/* Editor: popup de personagens */
+.personagens {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.personagens__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.25rem;
+  border-bottom: 1px solid var(--borda);
+}
+.personagens__nome {
+  flex: 1;
+  min-width: 0;
+}
+.personagens__form {
+  flex: 1;
+  display: flex;
+  gap: 0.375rem;
+}
+.personagens__form .entrada {
+  flex: 1;
+}
+.personagens__confirmar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding-left: 1.25rem;
+}
+
+/* Sala: aviso do firewall */
+.sala__firewall {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  grid-column: 1 / -1;
+}
+
+/* ferramenta Fala (F): o arraste passa por cima dos clipes e escolhe o trecho */
+.lt--fala .lt__trilha {
+  cursor: text;
+}
+.lt--fala .clipe {
+  pointer-events: none;
+}

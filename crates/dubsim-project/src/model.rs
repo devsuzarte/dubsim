@@ -123,6 +123,10 @@ pub struct Clip {
     pub start_ms: Ms,
     pub duration_ms: Ms,
     pub gain_db: f32,
+    /// Fala que este clipe é (RF-EDT-18): numa camada de personagem, o clipe **é** a
+    /// fala; mover, aparar ou excluir o clipe muda a fala junto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<LineId>,
 }
 
 /// CONTRATO: take gravado para uma fala.

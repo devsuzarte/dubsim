@@ -77,7 +77,10 @@ pub struct JogadorLocal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InfoSalaLan {
     pub codigo: String,
+    /// Endereço mais provável deste PC na rede local.
     pub endereco: String,
+    /// Todos os endereços que os amigos podem tentar (o primeiro é `endereco`).
+    pub enderecos: Vec<String>,
     pub porta: u16,
 }
 

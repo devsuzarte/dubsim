@@ -7,6 +7,7 @@
 
 pub mod app;
 pub mod dto;
+pub mod firewall;
 pub mod lan;
 pub mod sessao;
 
@@ -63,10 +64,13 @@ comando!(pacote_exportar(destino: String, incluir_gravacoes: bool) -> () => |a| 
 comando!(editor_aplicar(edicao: Edit) -> ProjetoAberto => |a| a.aplicar(edicao));
 comando!(editor_desfazer() -> ProjetoAberto => |a| a.desfazer());
 comando!(editor_refazer() -> ProjetoAberto => |a| a.refazer());
+comando!(midia_importar_audio(caminho: String) -> ProjetoAberto => |a| a.importar_audio(Path::new(&caminho)));
+comando!(biblioteca_remover(pasta: String) -> () => |a| a.remover_da_biblioteca(Path::new(&pasta)));
+comando!(biblioteca_renomear(pasta: String, nome: String) -> () => |a| a.renomear_cena(Path::new(&pasta), &nome));
 comando!(midia_forma_de_onda(fonte: String, pontos: usize) -> Vec<f32> => |a| a.forma_de_onda(&fonte, pontos));
 
 // Reprodução
-comando!(reproducao_tocar(de_ms: u64, ate_ms: Option<u64>) -> () => |a| a.tocar(de_ms, ate_ms));
+comando!(reproducao_tocar(de_ms: u64, ate_ms: Option<u64>, com_gravacoes: Option<bool>) -> () => |a| a.tocar(de_ms, ate_ms, com_gravacoes.unwrap_or(true)));
 comando!(reproducao_pausar() -> () => |a| a.pausar());
 comando!(reproducao_posicionar(ms: u64) -> () => |a| a.posicionar(ms));
 comando!(estudio_ouvir_original(fala: String) -> () => |a| a.ouvir_original(&fala));
@@ -84,6 +88,8 @@ comando!(sessao_iniciar(modo: String, jogadores: Vec<JogadorLocal>) -> SessionVi
 });
 comando!(sessao_lan_entrar(codigo_ou_endereco: String, nome: String) -> SessionView => |a| a.sessoes.entrar_lan(&a, &codigo_ou_endereco, &nome));
 comando!(sessao_lan_info() -> Option<InfoSalaLan> => |a| Ok(a.sessoes.info_lan()));
+comando!(lan_firewall_estado() -> Option<bool> => |_a| Ok(firewall::liberado()));
+comando!(lan_firewall_liberar() -> () => |a| firewall::liberar(&a.pastas.dados.join("tmp")));
 comando!(sessao_comando(participante: String, comando: Command) -> SessionView => |a| a.sessoes.comando(&a, &participante, comando));
 
 // Gravação e resultado
@@ -149,6 +155,9 @@ pub fn run() {
             editor_desfazer,
             editor_refazer,
             midia_forma_de_onda,
+            midia_importar_audio,
+            biblioteca_remover,
+            biblioteca_renomear,
             reproducao_tocar,
             reproducao_pausar,
             reproducao_posicionar,
@@ -160,6 +169,8 @@ pub fn run() {
             sessao_iniciar,
             sessao_lan_entrar,
             sessao_lan_info,
+            lan_firewall_estado,
+            lan_firewall_liberar,
             sessao_comando,
             gravacao_iniciar,
             gravacao_parar,

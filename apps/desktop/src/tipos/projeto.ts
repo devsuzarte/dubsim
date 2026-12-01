@@ -84,6 +84,8 @@ export interface Clipe {
   start_ms: Ms;
   duration_ms: Ms;
   gain_db: number;
+  /** RF-EDT-18: numa camada de personagem, o clipe é esta fala */
+  line?: string | null;
 }
 
 export interface Camada {
@@ -149,6 +151,8 @@ export type Edicao =
   | { type: "set_layer_mute"; layer: string; muted: boolean }
   | { type: "set_layer_solo"; layer: string; solo: boolean }
   | { type: "set_layer_effects"; layer: string; effects: CadeiaEfeitos }
+  | { type: "rename_project"; name: string }
+  | { type: "mark_line"; layer: string; start_ms: Ms; end_ms: Ms; character: string; text: string }
   | { type: "add_character"; name: string }
   | { type: "rename_character"; character: string; name: string }
   | { type: "delete_character"; character: string }

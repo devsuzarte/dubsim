@@ -1,18 +1,18 @@
 ## MODIFIED Requirements
 
 ### Requirement: RF-EDT-01 Estrutura da timeline
-A timeline SHALL mostrar o vídeo principal na camada de cima, com miniaturas, e abaixo as camadas de áudio: "Áudio original" quando existir, uma camada por personagem, a camada de fundo (música e efeitos) e os takes, com marcadores indicando início e fim de cada fala.
+A timeline SHALL mostrar o vídeo principal na camada de cima, com miniaturas; abaixo, uma camada F por personagem (F1, F2…), em que cada clipe é uma fala (RF-EDT-18); e por último as camadas de áudio A (A1, A2…): "Áudio original" quando existir, fundo (música e efeitos) e faixas extras. A timeline MUST NOT mostrar takes: gravações são do Estúdio.
 
 #### Scenario: Cena com três personagens
 - **WHEN** o editor é aberto para uma cena com três personagens e fundo separados
-- **THEN** a timeline exibe o vídeo no topo, três camadas de personagem, a camada de fundo e os marcadores das falas
+- **THEN** a timeline exibe o vídeo no topo, três camadas F com as falas de cada personagem e as camadas A de áudio, sem faixa de takes
 
 #### Scenario: Projeto recém-importado
 - **WHEN** o editor é aberto logo após importar um MP4
 - **THEN** a timeline exibe o vídeo no topo e uma camada "Áudio original" com o áudio inteiro do MP4
 
 ### Requirement: RF-EDT-09 Conjunto fechado de ferramentas
-No MVP, o editor SHALL oferecer apenas: selecionar, cortar e dividir clipes de áudio, excluir clipe, criar, renomear e excluir camada de áudio, volume, mudo e solo, efeitos de voz (voice-effects), mover e aparar takes, marcar falas, desfazer e refazer, salvar, exportar e ajuda. O editor MUST NOT oferecer corte ou reordenação do vídeo, efeitos de vídeo, correção de cor, keyframes nem multicâmera. Qualquer ferramenta nova SHALL entrar por mudança de especificação.
+No MVP, o editor SHALL oferecer apenas: selecionar, cortar, dividir, aparar e excluir clipes de áudio; camadas, faixas extras e personagens (criar, renomear, excluir); volume, mudo e solo; efeitos de voz; marcar falas; zoom; desfazer e refazer; salvar; exportar; ajuda. O editor MUST NOT oferecer edição de vídeo, efeitos de vídeo, cor, keyframes nem multicâmera.
 
 #### Scenario: Menu do editor
 - **WHEN** o usuário abre os menus e o painel de ferramentas do editor
@@ -57,11 +57,11 @@ O usuário SHALL poder excluir um clipe ou uma camada de áudio inteira. A exclu
 - **THEN** a camada volta com os mesmos clipes e volume
 
 ### Requirement: RF-EDT-14 Marcar falas
-O usuário SHALL poder marcar falas na timeline escolhendo personagem, início, fim e texto, e editar ou excluir marcações. Uma fala MUST NOT terminar antes de começar nem passar do fim do vídeo; fala com takes MUST NOT ser excluída sem antes remover a escolha de take.
+O usuário SHALL marcar falas com a ferramenta Marcar fala (F): arrasta sobre o áudio, por cima dos clipes, e escolhe o personagem (ou cria um ali mesmo) e o texto opcional. O trecho de áudio vai para a camada F do personagem e vira a fala (RF-EDT-18). Uma fala MUST NOT terminar antes de começar nem passar do fim do vídeo, e trecho sem áudio MUST ser recusado.
 
 #### Scenario: Marcar fala pela seleção
-- **WHEN** o usuário seleciona de 00:05 a 00:08 na camada "Capitã" e aciona "Marcar fala"
-- **THEN** uma fala da Capitã é criada de 00:05 a 00:08 e aparece nos marcadores
+- **WHEN** o usuário arrasta de 00:05 a 00:08 sobre o "Áudio original" com a ferramenta Marcar fala e escolhe "Capitã"
+- **THEN** esse trecho sai do áudio original, aparece na camada F da Capitã e é a fala dela de 00:05 a 00:08
 
 #### Scenario: Fala além do vídeo
 - **WHEN** o usuário tenta marcar uma fala que termina depois do fim do vídeo
@@ -95,3 +95,42 @@ Depois de dividir e excluir um trecho, o usuário SHALL poder arrastar a borda e
 #### Scenario: Vizinho no caminho
 - **WHEN** o usuário arrasta a borda até encostar no clipe seguinte
 - **THEN** a borda para no início do clipe seguinte, sem sobrepor
+
+### Requirement: RF-EDT-18 A fala é o clipe na camada do personagem
+Cada personagem SHALL ter uma camada F própria, criada junto com ele, acima das camadas A. Cada clipe numa camada F SHALL ser uma fala: mover o clipe muda o tempo da fala, levá-lo para a camada F de outro personagem muda o personagem, aparar muda início e fim, e excluí-lo exclui a fala. Falas de personagens diferentes MAY se sobrepor no tempo.
+
+#### Scenario: Mover a fala
+- **WHEN** o usuário arrasta o clipe da fala do Ogro de 00:04 para 00:03,5
+- **THEN** a fala do Ogro passa a começar em 00:03,5 com a mesma duração
+
+#### Scenario: Trocar de personagem
+- **WHEN** o usuário arrasta o clipe de uma fala da camada F do Ogro para a da Cavaleira
+- **THEN** a fala passa a ser da Cavaleira
+
+### Requirement: RF-EDT-19 Faixa de áudio extra
+O editor SHALL adicionar uma faixa de áudio de outro arquivo (MP3, WAV, OGG, FLAC, M4A ou o áudio de um vídeo), como um instrumental, numa camada A nova com o nome do arquivo, começando em 00:00 e cortada no fim da cena. A faixa SHALL tocar no editor, na gravação (como fundo) e na exportação, e a ação MUST poder ser desfeita.
+
+#### Scenario: Instrumental
+- **WHEN** o usuário aciona "Adicionar faixa de áudio" e escolhe `instrumental.mp3`
+- **THEN** aparece a camada A "instrumental" com o áudio do começo da cena
+
+### Requirement: RF-EDT-20 Gerenciar personagens
+O popup "Personagens" SHALL listar os personagens da cena com o número de falas e permitir criar, renomear e excluir. Excluir um personagem com falas SHALL pedir confirmação, excluir as falas dele e manter o áudio da camada F como camada A.
+
+#### Scenario: Excluir personagem com falas
+- **WHEN** o usuário exclui o "Piloto", que tem 2 falas, e confirma
+- **THEN** o Piloto e as 2 falas somem e o áudio dele fica numa camada A "Áudio · Piloto"
+
+## REMOVED Requirements
+
+### Requirement: RF-EDT-03 Troca de take por fala
+**Reason**: Pedido de 30/11/2026: o editor não mostra takes; cada rodada de dublagem começa do zero e o take vale só para aquela rodada.
+**Migration**: A gravação e a regravação ficam no Estúdio (RF-DUB-07).
+
+### Requirement: RF-EDT-04 Mover take
+**Reason**: Pedido de 30/11/2026: o editor não mostra takes.
+**Migration**: O take entra na posição gravada; o tempo da fala se ajusta movendo o clipe da fala (RF-EDT-18).
+
+### Requirement: RF-EDT-08 Regravar a partir do editor
+**Reason**: Editor e dublagem ficaram separados (RF-EXP-03).
+**Migration**: Regravar fica no Estúdio.

@@ -220,6 +220,38 @@ fn rf_lan_02_codigo_errado_nao_e_encontrado() {
 }
 
 #[test]
+fn rf_lan_02_pergunta_e_resposta_sem_porta_de_entrada_no_participante() {
+    // o host responde numa porta escolhida; o participante pergunta de uma porta
+    // efêmera (como atrás de um firewall que só aceita respostas)
+    let porta_udp = std::net::UdpSocket::bind(loopback())
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let codigo = room_code();
+    let _resposta = discovery::respond_on_port(&codigo, 47_800, porta_udp).unwrap();
+    let alvo = SocketAddr::from(([127, 0, 0, 1], porta_udp));
+    // a porta de escuta passiva já está ocupada pelo host (mesmo PC): só a pergunta funciona
+    let achado = discovery::find_with(&codigo, Duration::from_secs(5), porta_udp, vec![alvo])
+        .unwrap()
+        .expect("o host respondeu à pergunta");
+    assert_eq!(achado, SocketAddr::from(([127, 0, 0, 1], 47_800)));
+    let nada =
+        discovery::find_with("XYZ234", Duration::from_millis(800), porta_udp, vec![alvo]).unwrap();
+    assert_eq!(nada, None);
+}
+
+#[test]
+fn rf_lan_02_enderecos_locais_sem_loopback() {
+    for a in discovery::local_ipv4s() {
+        assert!(!a.ip.is_loopback(), "{a:?}");
+    }
+    let alvos = discovery::broadcast_targets(47_801);
+    assert!(alvos.contains(&SocketAddr::from(([255, 255, 255, 255], 47_801))));
+    assert!(alvos.contains(&SocketAddr::from(([127, 0, 0, 1], 47_801))));
+}
+
+#[test]
 fn rf_ses_06_mensagem_maior_que_um_quadro_chega_inteira() {
     let mut net = LoopbackNetwork::new();
     let mut a = net.create_endpoint(&pid("a"));

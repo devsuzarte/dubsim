@@ -36,6 +36,12 @@ export interface Nucleo {
   biblioteca(): Promise<ProjetoResumo[]>;
   /** Importa um pacote de cena .dub para a biblioteca e abre o projeto (RF-PRJ-10). */
   importarPacote(caminhoDub: string): Promise<ProjetoAberto>;
+  /** Remove a cena da biblioteca (apaga a pasta dela). */
+  removerDaBiblioteca(pasta: string): Promise<void>;
+  /** Muda o nome da cena na biblioteca. */
+  renomearCena(pasta: string, nome: string): Promise<void>;
+  /** Faixa de áudio extra (instrumental, música) a partir de um arquivo (RF-EDT-19). */
+  importarAudio(caminho: string): Promise<ProjetoAberto>;
   /** Gera o pacote .dub do projeto aberto (RF-PRJ-09); sem gravações por padrão. */
   exportarPacote(destino: string, incluirGravacoes: boolean): Promise<void>;
   aplicarEdicao(edicao: Edicao): Promise<ProjetoAberto>;
@@ -47,7 +53,8 @@ export interface Nucleo {
   urlDeMidia(pasta: string, arquivoRelativo: string): string;
 
   // Reprodução (relógio mestre no Rust)
-  tocar(deMs: number, ateMs?: number | null): Promise<void>;
+  /** comGravacoes: estreia/nota (padrão). O editor toca a cena sem gravações (false). */
+  tocar(deMs: number, ateMs?: number | null, comGravacoes?: boolean): Promise<void>;
   pausar(): Promise<void>;
   posicionar(ms: number): Promise<void>;
   ouvirOriginal(fala: string): Promise<void>;
@@ -62,6 +69,10 @@ export interface Nucleo {
   iniciarSessao(modo: ModoSessao, jogadores: JogadorLocal[]): Promise<SessionView>;
   entrarSalaLan(codigoOuEndereco: string, nome: string): Promise<SessionView>;
   infoSalaLan(): Promise<InfoSalaLan | null>;
+  /** Windows: a regra do app no Firewall existe? null fora do Windows. */
+  firewallLiberado(): Promise<boolean | null>;
+  /** Windows: cria a regra de entrada do app no Firewall (pede confirmação do Windows). */
+  liberarFirewall(): Promise<void>;
   comandoSessao(participante: string, comando: ComandoSessao): Promise<SessionView>;
 
   // Gravação
@@ -84,6 +95,7 @@ export interface Nucleo {
   // Diálogos do sistema
   escolherArquivoMp4(): Promise<string | null>;
   escolherArquivoDub(): Promise<string | null>;
+  escolherArquivoAudio(): Promise<string | null>;
   escolherPastaProjeto(): Promise<string | null>;
   escolherDestino(nomeSugerido: string, extensao: "mp4" | "wav" | "dub"): Promise<string | null>;
 
@@ -106,6 +118,11 @@ export const COMANDOS = {
   biblioteca: "biblioteca_listar",
   importarPacote: "pacote_importar",
   exportarPacote: "pacote_exportar",
+  removerDaBiblioteca: "biblioteca_remover",
+  renomearCena: "biblioteca_renomear",
+  importarAudio: "midia_importar_audio",
+  firewallLiberado: "lan_firewall_estado",
+  liberarFirewall: "lan_firewall_liberar",
   aplicarEdicao: "editor_aplicar",
   desfazer: "editor_desfazer",
   refazer: "editor_refazer",
@@ -151,7 +168,7 @@ function ouvir<T>(evento: string, f: (v: T) => void): Promise<Cancelar> {
 
 /** Implementação real, via Tauri. Os argumentos vão em camelCase (o Tauri converte para snake_case). */
 export function criarNucleoTauri(
-  dialogos: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | "escolherPastaProjeto" | "escolherDestino">,
+  dialogos: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | "escolherArquivoAudio" | "escolherPastaProjeto" | "escolherDestino">,
   converterCaminho: (caminhoAbsoluto: string) => string,
 ): Nucleo {
   const c = COMANDOS;
@@ -163,12 +180,17 @@ export function criarNucleoTauri(
     biblioteca: () => invoke(c.biblioteca),
     importarPacote: (caminhoDub) => invoke(c.importarPacote, { caminhoDub }),
     exportarPacote: (destino, incluirGravacoes) => invoke(c.exportarPacote, { destino, incluirGravacoes }),
+    removerDaBiblioteca: (pasta) => invoke(c.removerDaBiblioteca, { pasta }),
+    renomearCena: (pasta, nome) => invoke(c.renomearCena, { pasta, nome }),
+    importarAudio: (caminho) => invoke(c.importarAudio, { caminho }),
+    firewallLiberado: () => invoke(c.firewallLiberado),
+    liberarFirewall: () => invoke(c.liberarFirewall),
     aplicarEdicao: (edicao) => invoke(c.aplicarEdicao, { edicao }),
     desfazer: () => invoke(c.desfazer),
     refazer: () => invoke(c.refazer),
     formaDeOnda: (fonte, pontos) => invoke(c.formaDeOnda, { fonte, pontos }),
     urlDeMidia: (pasta, arquivo) => converterCaminho(`${pasta}/${arquivo}`),
-    tocar: (deMs, ateMs = null) => invoke(c.tocar, { deMs, ateMs }),
+    tocar: (deMs, ateMs = null, comGravacoes = true) => invoke(c.tocar, { deMs, ateMs, comGravacoes }),
     pausar: () => invoke(c.pausar),
     posicionar: (ms) => invoke(c.posicionar, { ms }),
     ouvirOriginal: (fala) => invoke(c.ouvirOriginal, { fala }),

@@ -50,7 +50,10 @@ export interface JogadorLocal {
 
 export interface InfoSalaLan {
   codigo: string;
+  /** endereço mais provável deste PC na rede */
   endereco: string;
+  /** todos os endereços que os amigos podem tentar */
+  enderecos: string[];
   porta: number;
 }
 

@@ -229,3 +229,16 @@ Arquivo ZIP (`crates/dubsim-project/src/pacote.rs`): `dub.json` (manifesto: `for
 arquivos de mídia nos mesmos caminhos relativos do projeto. Gravações só com `incluir_gravacoes`.
 Importar cria uma pasta nova em `Documentos\Simulador de Dublagem`. Na LAN, o anfitrião envia a
 cena aos participantes como `cena.dub` (sem gravações). O instalador associa a extensão `.dub` ao app.
+
+## Comandos novos (30/11/2026, noite)
+
+| Comando | Argumentos | Retorno |
+|---|---|---|
+| `midia_importar_audio` | `caminho` | `ProjetoAberto` (faixa A nova, RF-EDT-19) |
+| `biblioteca_remover` | `pasta` | — (apaga a pasta; só dentro da biblioteca) |
+| `biblioteca_renomear` | `pasta`, `nome` | — |
+| `lan_firewall_estado` | — | `bool \| null` (null fora do Windows) |
+| `lan_firewall_liberar` | — | — (pede UAC) |
+| `reproducao_tocar` | `deMs`, `ateMs?`, `comGravacoes?` (padrão `true`; o editor manda `false`) | — |
+
+Edições novas: `mark_line { layer, start_ms, end_ms, character, text }` e `rename_project { name }`. `Clip` ganhou `line?` (a fala que o clipe é). `InfoSalaLan` ganhou `enderecos`.

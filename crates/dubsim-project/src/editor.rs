@@ -10,7 +10,7 @@
 //! desfazer e nunca se perdem por ele (CLAUDE.md, regra 5): eles são copiados para
 //! os estados guardados no histórico.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use dubsim_domain::{format_ms, Character, CharacterId, Line, LineId, Ms, TakeId};
 use thiserror::Error;
@@ -113,6 +113,15 @@ pub enum EditError {
     SourceMismatch { take_file: SourceId, file: SourceId },
     #[error("Já existe outro arquivo de áudio com o identificador «{0}».")]
     SourceConflict(SourceId),
+    #[error("Não há áudio na camada «{layer_name}» nesse trecho. Selecione um trecho com som.")]
+    NoAudioInRange { layer: LayerId, layer_name: String },
+    #[error(
+        "Já existe áudio de «{name}» nesse trecho da camada dele. Escolha outro trecho ou apague o anterior."
+    )]
+    CharacterLayerBusy {
+        character: CharacterId,
+        name: String,
+    },
 }
 
 /// Dono do [`Project`] em edição, com pilhas de desfazer e refazer.
@@ -145,6 +154,7 @@ impl Editor {
     pub fn apply(&mut self, edit: Edit) -> Result<(), EditError> {
         let mut next = self.project.clone();
         apply_edit(&mut next, edit)?;
+        sync_lines(&mut next, &self.project);
         if next == self.project {
             return Ok(());
         }
@@ -310,6 +320,50 @@ impl Editor {
         arquivos
     }
 
+    /// Faixa de áudio extra (RF-EDT-19): instrumental, música ou efeito vindo de outro
+    /// arquivo. Cria a fonte, uma camada de fundo com o nome dado e um clipe do começo
+    /// da cena até o fim do arquivo (ou da cena). Entra no desfazer.
+    pub fn add_audio_layer(
+        &mut self,
+        source: MediaSource,
+        name: &str,
+    ) -> Result<LayerId, EditError> {
+        let name = check_name(name)?;
+        if self.project.sources.iter().any(|s| s.id == source.id) {
+            return Err(EditError::SourceConflict(source.id));
+        }
+        let duration = source.duration_ms.min(self.project.duration_ms.max(1));
+        if duration == 0 {
+            return Err(EditError::ZeroDuration);
+        }
+        let mut next = self.project.clone();
+        let layer = LayerId::new(ids::next_layer_id(&next));
+        let clip = ClipId::new(ids::next_clip_id(&next));
+        next.layers.push(AudioLayer {
+            id: layer.clone(),
+            name,
+            kind: LayerKind::Background,
+            volume_db: 0.0,
+            muted: false,
+            solo: false,
+            effects: Default::default(),
+            clips: vec![Clip {
+                id: clip,
+                source: source.id.clone(),
+                source_in_ms: 0,
+                start_ms: 0,
+                duration_ms: duration,
+                gain_db: 0.0,
+                line: None,
+            }],
+        });
+        next.sources.push(source);
+        let previous = std::mem::replace(&mut self.project, next);
+        self.push_undo(previous);
+        self.redo.clear();
+        Ok(layer)
+    }
+
     fn push_undo(&mut self, state: Project) {
         self.undo.push_back(state);
         while self.undo.len() > UNDO_LIMIT {
@@ -452,6 +506,152 @@ fn sort_lines(p: &mut Project) {
     p.lines.sort_by_key(|l| l.start_ms);
 }
 
+/// Índice da camada do personagem; cria (logo abaixo das outras camadas de
+/// personagem, acima das de áudio) se ainda não existir.
+fn ensure_character_layer(p: &mut Project, character: &CharacterId) -> Result<usize, EditError> {
+    let ci = character_index(p, character)?;
+    if let Some(i) = p
+        .layers
+        .iter()
+        .position(|l| matches!(&l.kind, LayerKind::Character { character: c } if c == character))
+    {
+        return Ok(i);
+    }
+    let at = p
+        .layers
+        .iter()
+        .rposition(|l| matches!(l.kind, LayerKind::Character { .. }))
+        .map_or(0, |i| i + 1);
+    let id = LayerId::new(ids::next_layer_id(p));
+    p.layers.insert(
+        at,
+        AudioLayer {
+            id,
+            name: p.characters[ci].name.clone(),
+            kind: LayerKind::Character {
+                character: character.clone(),
+            },
+            volume_db: 0.0,
+            muted: false,
+            solo: false,
+            effects: Default::default(),
+            clips: Vec::new(),
+        },
+    );
+    Ok(at)
+}
+
+/// Tira de `layer` os pedaços de áudio dentro de `[start, end)` (dividindo os clipes nas
+/// bordas) e devolve esses pedaços, já com ids novos.
+fn cut_range(p: &mut Project, li: usize, start: Ms, end: Ms) -> Vec<Clip> {
+    let mut next_id = {
+        let first = ids::next_clip_id(p);
+        let n: u64 = first
+            .strip_prefix("clipe-")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(1);
+        n
+    };
+    let mut fresh = || {
+        let id = ClipId::new(format!("clipe-{next_id}"));
+        next_id += 1;
+        id
+    };
+    let clips = std::mem::take(&mut p.layers[li].clips);
+    let mut keep = Vec::new();
+    let mut pieces = Vec::new();
+    for c in clips {
+        let cs = c.start_ms;
+        let ce = cs.saturating_add(c.duration_ms);
+        if ce <= start || cs >= end {
+            keep.push(c);
+            continue;
+        }
+        if cs < start {
+            keep.push(Clip {
+                duration_ms: start - cs,
+                ..c.clone()
+            });
+        }
+        let ms = cs.max(start);
+        let me = ce.min(end);
+        pieces.push(Clip {
+            id: if cs < start { fresh() } else { c.id.clone() },
+            source_in_ms: c.source_in_ms + (ms - cs),
+            start_ms: ms,
+            duration_ms: me - ms,
+            ..c.clone()
+        });
+        if ce > end {
+            keep.push(Clip {
+                id: fresh(),
+                source_in_ms: c.source_in_ms + (end - cs),
+                start_ms: end,
+                duration_ms: ce - end,
+                ..c
+            });
+        }
+    }
+    keep.sort_by_key(|c| c.start_ms);
+    p.layers[li].clips = keep;
+    pieces
+}
+
+/// RF-EDT-18: mantém cada fala igual aos clipes dela. Fala com clipes passa a cobrir do
+/// início do primeiro ao fim do último e a ser do personagem da camada; fala que tinha
+/// clipes e ficou sem nenhum (clipe excluído ou levado para uma camada de áudio comum)
+/// é excluída junto com os takes dela. Falas antigas, sem clipe, não mudam.
+fn sync_lines(p: &mut Project, before: &Project) {
+    let linked_before: BTreeSet<LineId> = before
+        .layers
+        .iter()
+        .flat_map(|l| l.clips.iter())
+        .filter_map(|c| c.line.clone())
+        .collect();
+    let mut spans: BTreeMap<LineId, (Ms, Ms, CharacterId)> = BTreeMap::new();
+    for layer in &mut p.layers {
+        let LayerKind::Character { character } = &layer.kind else {
+            for c in &mut layer.clips {
+                c.line = None;
+            }
+            continue;
+        };
+        for c in &layer.clips {
+            let Some(line) = &c.line else { continue };
+            let end = c.start_ms.saturating_add(c.duration_ms);
+            spans
+                .entry(line.clone())
+                .and_modify(|(s, e, _)| {
+                    *s = (*s).min(c.start_ms);
+                    *e = (*e).max(end);
+                })
+                .or_insert((c.start_ms, end, character.clone()));
+        }
+    }
+    let existing: BTreeSet<LineId> = p.lines.iter().map(|l| l.id.clone()).collect();
+    // clipe apontando para fala que não existe mais
+    for layer in &mut p.layers {
+        for c in &mut layer.clips {
+            if c.line.as_ref().is_some_and(|l| !existing.contains(l)) {
+                c.line = None;
+            }
+        }
+    }
+    p.lines
+        .retain(|l| spans.contains_key(&l.id) || !linked_before.contains(&l.id));
+    let kept: BTreeSet<LineId> = p.lines.iter().map(|l| l.id.clone()).collect();
+    p.takes.retain(|t| kept.contains(&t.line));
+    p.active_takes.retain(|l, _| kept.contains(l));
+    for l in &mut p.lines {
+        if let Some((s, e, ch)) = spans.get(&l.id) {
+            l.start_ms = *s;
+            l.end_ms = (*e).min(p.duration_ms).max(*s + 1);
+            l.character = ch.clone();
+        }
+    }
+    sort_lines(p);
+}
+
 /// Aplica uma edição sobre o projeto. Em caso de erro o projeto pode ter ficado
 /// parcialmente alterado: o [`Editor`] sempre trabalha sobre uma cópia.
 fn apply_edit(p: &mut Project, edit: Edit) -> Result<(), EditError> {
@@ -479,6 +679,7 @@ fn apply_edit(p: &mut Project, edit: Edit) -> Result<(), EditError> {
                 start_ms: at_ms,
                 duration_ms: c.duration_ms - left_len,
                 gain_db: c.gain_db,
+                line: c.line.clone(),
             };
             l.clips[ci].duration_ms = left_len;
             l.clips.insert(ci + 1, right);
@@ -575,38 +776,97 @@ fn apply_edit(p: &mut Project, edit: Edit) -> Result<(), EditError> {
             let li = layer_index(p, &layer)?;
             p.layers[li].effects = effects;
         }
+        Edit::RenameProject { name } => {
+            p.name = check_name(&name)?;
+        }
         Edit::AddCharacter { name } => {
             let name = check_name(&name)?;
             let id = CharacterId::new(ids::character_id_for(p, &name));
-            p.characters.push(Character { id, name });
+            p.characters.push(Character {
+                id: id.clone(),
+                name,
+            });
+            // RF-EDT-18: cada personagem tem a sua camada F
+            ensure_character_layer(p, &id)?;
         }
         Edit::RenameCharacter { character, name } => {
             let name = check_name(&name)?;
             let ci = character_index(p, &character)?;
-            p.characters[ci].name = name;
+            let antigo = std::mem::replace(&mut p.characters[ci].name, name.clone());
+            for l in &mut p.layers {
+                if matches!(&l.kind, LayerKind::Character { character: c } if c == &character)
+                    && l.name == antigo
+                {
+                    l.name = name.clone();
+                }
+            }
         }
         Edit::DeleteCharacter { character } => {
+            // Excluir personagem (pedido de 30/11/2026): as falas dele somem (e os takes
+            // delas); o áudio da camada dele continua, como camada de áudio comum.
             let ci = character_index(p, &character)?;
             let name = p.characters[ci].name.clone();
-            let count = p.lines.iter().filter(|l| l.character == character).count();
-            if count > 0 {
-                return Err(EditError::CharacterHasLines {
-                    character,
-                    name,
-                    count,
-                });
+            let falas: BTreeSet<LineId> = p
+                .lines
+                .iter()
+                .filter(|l| l.character == character)
+                .map(|l| l.id.clone())
+                .collect();
+            p.lines.retain(|l| !falas.contains(&l.id));
+            p.takes.retain(|t| !falas.contains(&t.line));
+            p.active_takes.retain(|l, _| !falas.contains(l));
+            for l in &mut p.layers {
+                if matches!(&l.kind, LayerKind::Character { character: c } if c == &character) {
+                    l.kind = LayerKind::Original;
+                    l.name = format!("Áudio · {name}");
+                    for c in &mut l.clips {
+                        c.line = None;
+                    }
+                }
             }
-            if let Some(layer) = p.layers.iter().find(
-                |l| matches!(&l.kind, LayerKind::Character { character: c } if c == &character),
-            ) {
-                return Err(EditError::CharacterHasLayer {
-                    character,
-                    name,
-                    layer: layer.id.clone(),
-                    layer_name: layer.name.clone(),
-                });
-            }
+            p.layers
+                .retain(|l| !(l.name == format!("Áudio · {name}") && l.clips.is_empty()));
             p.characters.remove(ci);
+        }
+        Edit::MarkLine {
+            layer,
+            start_ms,
+            end_ms,
+            character,
+            text,
+        } => {
+            check_line_times(p, start_ms, end_ms)?;
+            let name = p.characters[character_index(p, &character)?].name.clone();
+            layer_index(p, &layer)?;
+            let target = ensure_character_layer(p, &character)?;
+            let src = layer_index(p, &layer)?;
+            let line_id = LineId::new(ids::next_line_id(p));
+            let mut pieces = cut_range(p, src, start_ms, end_ms);
+            if pieces.is_empty() {
+                return Err(EditError::NoAudioInRange {
+                    layer: layer.clone(),
+                    layer_name: p.layers[src].name.clone(),
+                });
+            }
+            for c in &mut pieces {
+                c.line = Some(line_id.clone());
+            }
+            for c in pieces {
+                place_clip(&mut p.layers[target], c).map_err(|_| {
+                    EditError::CharacterLayerBusy {
+                        character: character.clone(),
+                        name: name.clone(),
+                    }
+                })?;
+            }
+            p.lines.push(Line {
+                id: line_id,
+                character,
+                start_ms,
+                end_ms,
+                text,
+            });
+            sort_lines(p);
         }
         Edit::AddLine {
             character,
@@ -636,6 +896,29 @@ fn apply_edit(p: &mut Project, edit: Edit) -> Result<(), EditError> {
             let li = line_index(p, &line)?;
             character_index(p, &character)?;
             check_line_times(p, start_ms, end_ms)?;
+            if p.lines[li].character != character {
+                // os clipes da fala vão para a camada do novo personagem
+                let mut levar = Vec::new();
+                for l in &mut p.layers {
+                    let (fica, vai): (Vec<Clip>, Vec<Clip>) = std::mem::take(&mut l.clips)
+                        .into_iter()
+                        .partition(|c| c.line.as_ref() != Some(&line));
+                    l.clips = fica;
+                    levar.extend(vai);
+                }
+                if !levar.is_empty() {
+                    let target = ensure_character_layer(p, &character)?;
+                    let name = p.characters[character_index(p, &character)?].name.clone();
+                    for c in levar {
+                        place_clip(&mut p.layers[target], c).map_err(|_| {
+                            EditError::CharacterLayerBusy {
+                                character: character.clone(),
+                                name: name.clone(),
+                            }
+                        })?;
+                    }
+                }
+            }
             let l = &mut p.lines[li];
             l.character = character;
             l.start_ms = start_ms;
@@ -651,6 +934,13 @@ fn apply_edit(p: &mut Project, edit: Edit) -> Result<(), EditError> {
             }
             p.lines.remove(li);
             p.active_takes.remove(&line);
+            for l in &mut p.layers {
+                for c in &mut l.clips {
+                    if c.line.as_ref() == Some(&line) {
+                        c.line = None;
+                    }
+                }
+            }
         }
         Edit::MoveTake { take, start_ms } => {
             let ti = take_index(p, &take)?;

@@ -78,6 +78,7 @@ pub fn cena() -> Project {
             start_ms: 2_000,
             duration_ms: 2_500,
             gain_db: 1.0,
+            line: None,
         }],
     });
     p.layers.push(AudioLayer {
@@ -95,6 +96,7 @@ pub fn cena() -> Project {
             start_ms: 0,
             duration_ms: CENA_MS,
             gain_db: 0.0,
+            line: None,
         }],
     });
     p

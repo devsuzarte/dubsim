@@ -3,7 +3,6 @@
 mod comum;
 
 use comum::*;
-use dubsim_domain::CharacterId;
 use dubsim_effects::CadeiaConfig;
 use dubsim_project::*;
 
@@ -243,14 +242,14 @@ fn rf_edt_12_mover_clipe_para_camada_do_personagem() {
         name: "Capitã".into(),
     })
     .unwrap();
-    e.apply(Edit::AddLayer {
-        name: "Capitã".into(),
-        kind: LayerKind::Character {
-            character: pid("capita"),
-        },
-    })
-    .unwrap();
-    assert_eq!(e.project().layers[1].id.as_str(), "camada-2");
+    // RF-EDT-18: o personagem já ganha a camada F dele, acima das camadas de áudio
+    assert_eq!(e.project().layers[0].id.as_str(), "camada-2");
+    assert_eq!(
+        e.project().layers[0].kind,
+        LayerKind::Character {
+            character: pid("capita")
+        }
+    );
     e.apply(Edit::SplitClip {
         layer: lid("camada-1"),
         clip: cid("clipe-1"),
@@ -686,43 +685,162 @@ fn rf_edt_14_personagem_id_sem_acentos_e_unico() {
 }
 
 #[test]
-fn rf_edt_14_excluir_personagem_com_falas_e_recusado() {
+fn rf_edt_14_excluir_personagem_leva_as_falas_e_mantem_o_audio() {
     let mut e = editor();
-    let err = e
-        .apply(Edit::DeleteCharacter {
-            character: pid("piloto"),
-        })
-        .unwrap_err();
-    assert!(matches!(err, EditError::CharacterHasLines { count: 1, .. }));
-    assert!(err.to_string().contains("Piloto"));
-    // Personagem sem falas, mas dono de uma camada, também é recusado.
-    e.apply(Edit::AddCharacter {
-        name: "Navegador".into(),
-    })
-    .unwrap();
-    e.apply(Edit::AddLayer {
-        name: "Navegador".into(),
-        kind: LayerKind::Character {
-            character: CharacterId::new("navegador"),
-        },
-    })
-    .unwrap();
-    let err = e
-        .apply(Edit::DeleteCharacter {
-            character: pid("navegador"),
-        })
-        .unwrap_err();
-    assert!(matches!(err, EditError::CharacterHasLayer { .. }));
-    e.apply(Edit::SetLayerKind {
-        layer: lid("camada-4"),
-        kind: LayerKind::Background,
-    })
-    .unwrap();
+    let falas_antes = e.project().lines.len();
+    let camadas_antes = e.project().layers.len();
     e.apply(Edit::DeleteCharacter {
-        character: pid("navegador"),
+        character: pid("piloto"),
     })
     .unwrap();
-    assert_eq!(e.project().characters.len(), 2);
+    let p = e.project();
+    assert!(p.characters.iter().all(|c| c.id.as_str() != "piloto"));
+    assert_eq!(p.lines.len(), falas_antes - 1, "a fala do piloto saiu");
+    assert!(p.lines.iter().all(|l| l.character.as_str() != "piloto"));
+    // a camada do piloto vira áudio comum: a voz continua na cena
+    assert_eq!(p.layers.len(), camadas_antes);
+    assert!(p.layers.iter().all(
+        |l| !matches!(&l.kind, LayerKind::Character { character } if character.as_str() == "piloto")
+    ));
+    // desfazer traz tudo de volta
+    assert!(e.undo());
+    assert_eq!(e.project().lines.len(), falas_antes);
+}
+
+// ---------- RF-EDT-18 a fala é o clipe na camada do personagem ----------
+
+#[test]
+fn rf_edt_18_marcar_fala_leva_o_trecho_para_a_camada_do_personagem() {
+    let mut e = Editor::new(importado());
+    e.apply(Edit::AddCharacter {
+        name: "Ogro".into(),
+    })
+    .unwrap();
+    e.apply(Edit::AddCharacter {
+        name: "Cavaleira".into(),
+    })
+    .unwrap();
+    // F1 Ogro em cima de F2 Cavaleira, as duas acima do áudio
+    let nomes: Vec<_> = e.project().layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(&nomes[..2], &["Ogro", "Cavaleira"]);
+    let original = e.project().layers[2].id.clone();
+    e.apply(Edit::MarkLine {
+        layer: original.clone(),
+        start_ms: 4_000,
+        end_ms: 6_000,
+        character: pid("ogro"),
+        text: "Saia do meu pântano!".into(),
+    })
+    .unwrap();
+    // falas sobrepostas de personagens diferentes podem existir
+    e.apply(Edit::MarkLine {
+        layer: original.clone(),
+        start_ms: 6_000,
+        end_ms: 9_000,
+        character: pid("cavaleira"),
+        text: String::new(),
+    })
+    .unwrap();
+    let p = e.project();
+    assert_eq!(p.lines.len(), 2);
+    let ogro = &p.layers[0].clips;
+    assert_eq!(ogro.len(), 1);
+    assert_eq!(
+        (ogro[0].start_ms, ogro[0].source_in_ms, ogro[0].duration_ms),
+        (4_000, 4_000, 2_000)
+    );
+    assert_eq!(ogro[0].line.as_ref(), Some(&p.lines[0].id));
+    // o áudio original ficou sem os dois trechos, que agora estão nas camadas F
+    let resto: Vec<_> = camada(p, original.as_str())
+        .clips
+        .iter()
+        .map(|c| (c.start_ms, c.start_ms + c.duration_ms))
+        .collect();
+    assert!(
+        resto.iter().all(|&(s, f)| f <= 4_000 || s >= 9_000),
+        "{resto:?}"
+    );
+    // mover o clipe move a fala
+    let clipe = ogro[0].id.clone();
+    let f1 = p.layers[0].id.clone();
+    e.apply(Edit::MoveClip {
+        layer: f1.clone(),
+        clip: clipe.clone(),
+        to_layer: f1.clone(),
+        start_ms: 3_500,
+    })
+    .unwrap();
+    let l = &e.project().lines[0];
+    assert_eq!(
+        (l.start_ms, l.end_ms, l.character.as_str()),
+        (3_500, 5_500, "ogro")
+    );
+    // levar o clipe para a camada da Cavaleira troca o personagem da fala
+    let f2 = e.project().layers[1].id.clone();
+    e.apply(Edit::MoveClip {
+        layer: f1.clone(),
+        clip: clipe.clone(),
+        to_layer: f2.clone(),
+        start_ms: 1_000,
+    })
+    .unwrap();
+    let l = e
+        .project()
+        .lines
+        .iter()
+        .find(|l| l.start_ms == 1_000)
+        .unwrap();
+    assert_eq!(l.character.as_str(), "cavaleira");
+    // excluir o clipe exclui a fala
+    e.apply(Edit::DeleteClip {
+        layer: f2,
+        clip: clipe,
+    })
+    .unwrap();
+    assert_eq!(e.project().lines.len(), 1);
+}
+
+#[test]
+fn rf_edt_18_marcar_fala_sem_audio_e_recusado() {
+    let mut e = Editor::new(importado());
+    e.apply(Edit::AddCharacter {
+        name: "Ogro".into(),
+    })
+    .unwrap();
+    let f1 = e.project().layers[0].id.clone();
+    let err = e
+        .apply(Edit::MarkLine {
+            layer: f1,
+            start_ms: 1_000,
+            end_ms: 2_000,
+            character: pid("ogro"),
+            text: String::new(),
+        })
+        .unwrap_err();
+    assert!(matches!(err, EditError::NoAudioInRange { .. }));
+}
+
+#[test]
+fn rf_edt_19_faixa_de_audio_extra() {
+    let mut e = Editor::new(importado());
+    let fonte = MediaSource {
+        id: SourceId::new("audio-1"),
+        file: "midia/audio-1.wav".into(),
+        duration_ms: 999_000,
+        sample_rate: 48_000,
+        channels: 2,
+    };
+    let camada_id = e.add_audio_layer(fonte, "Instrumental").unwrap();
+    let p = e.project();
+    let c = camada(p, camada_id.as_str());
+    assert_eq!(c.kind, LayerKind::Background);
+    assert_eq!(c.clips.len(), 1);
+    assert_eq!(
+        c.clips[0].duration_ms, p.duration_ms,
+        "corta no fim da cena"
+    );
+    assert!(e.undo());
+    assert!(e.project().layers.iter().all(|l| l.id != camada_id));
 }
 
 // ---------- RF-EDT-03 / RF-DUB-07 takes ----------

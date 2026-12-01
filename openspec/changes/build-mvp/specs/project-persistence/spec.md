@@ -28,3 +28,21 @@ O app SHALL manter os projetos numa pasta própria do usuário (Documentos\Simul
 #### Scenario: Escolher cena da biblioteca
 - **WHEN** o usuário abre o app depois de importar duas cenas
 - **THEN** a tela inicial lista as duas cenas e abre a escolhida
+
+### Requirement: RF-PRJ-12 Editar a biblioteca
+Na tela inicial, o botão direito numa cena (ou o botão de opções dela) SHALL oferecer "Editar cena", "Renomear" e "Remover da biblioteca". Remover SHALL pedir confirmação e apagar a pasta da cena, e MUST recusar pastas fora da biblioteca do app.
+
+#### Scenario: Remover cena
+- **WHEN** o usuário remove a cena "trailer" e confirma
+- **THEN** a pasta da cena é apagada e ela some da biblioteca
+
+#### Scenario: Renomear cena
+- **WHEN** o usuário renomeia a cena para "Trailer novo"
+- **THEN** a biblioteca mostra "Trailer novo" e o nome fica salvo no projeto
+
+### Requirement: RF-PRJ-13 Importar vídeo e criar novo vídeo
+A tela inicial SHALL ter "Importar vídeo", que traz um pacote `.dub` para a biblioteca, e "Criar novo vídeo", que pergunta se a origem é um MP4 ou um `.dub` e abre o resultado no editor.
+
+#### Scenario: Criar a partir de MP4
+- **WHEN** o usuário aciona "Criar novo vídeo" e escolhe "Usar um MP4"
+- **THEN** o MP4 é importado e o editor abre com o vídeo e o "Áudio original"

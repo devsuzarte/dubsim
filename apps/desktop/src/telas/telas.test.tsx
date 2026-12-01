@@ -36,11 +36,11 @@ describe("Início", () => {
     expect(espiar).not.toHaveBeenCalled(); // já chamado na montagem, antes do espião
   });
 
-  it("rf_prj_10_abrir_pacote_dub_importa_para_a_biblioteca", async () => {
+  it("rf_prj_10_importar_video_dub_entra_na_biblioteca", async () => {
     const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
     const importar = vi.spyOn(nucleo, "importarPacote");
     montar(undefined, nucleo);
-    fireEvent.click(await screen.findByRole("button", { name: /Abrir pacote \.dub/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Importar vídeo$/ }));
     await waitFor(() => expect(importar).toHaveBeenCalledWith("/simulado/Downloads/cena-dos-amigos.dub"));
     // a cena entra na biblioteca já escolhida; dá para dublar sozinho a partir dela
     fireEvent.click(await screen.findByRole("button", { name: /Dublar sozinho/ }));
@@ -52,9 +52,30 @@ describe("Início", () => {
     const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
     const importar = vi.spyOn(nucleo, "importarMp4");
     montar(undefined, nucleo);
-    fireEvent.click(await screen.findByRole("button", { name: /Importar vídeo MP4/ }));
+    // "Criar novo vídeo" pergunta a origem (MP4 ou .dub) e abre o editor
+    fireEvent.click(await screen.findByRole("button", { name: /Criar novo vídeo/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Usar um MP4/ }));
     await waitFor(() => expect(importar).toHaveBeenCalled());
     expect(await screen.findByRole("toolbar", { name: "Ferramentas" })).toBeInTheDocument();
+  });
+
+  it("biblioteca_botao_direito_renomeia_e_remove", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const renomear = vi.spyOn(nucleo, "renomearCena");
+    const remover = vi.spyOn(nucleo, "removerDaBiblioteca");
+    montar(undefined, nucleo);
+    const cena = await screen.findByRole("option", { name: /trailer-espacial/ });
+    fireEvent.contextMenu(cena);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Renomear/ }));
+    const campo = await screen.findByLabelText("Nome da cena");
+    fireEvent.change(campo, { target: { value: "Trailer novo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar nome" }));
+    await waitFor(() => expect(renomear).toHaveBeenCalledWith(expect.stringContaining("trailer-espacial"), "Trailer novo"));
+    fireEvent.contextMenu(await screen.findByRole("option", { name: /Trailer novo/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Remover/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remover" }));
+    await waitFor(() => expect(remover).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("option", { name: /Trailer novo/ })).not.toBeInTheDocument());
   });
 });
 
@@ -70,7 +91,8 @@ describe("Editor", () => {
     const clipe = document.querySelector<HTMLElement>("[data-clipe]")!;
     fireEvent.click(clipe);
     await act(async () => {
-      await nucleo.posicionar(1_000);
+      // o primeiro clipe agora é a fala 1 (F1 · Capitã, 27,0 s a 31,5 s)
+      await nucleo.posicionar(28_000);
     });
     fireEvent.click(screen.getByRole("button", { name: /Dividir no cursor/ }));
     await waitFor(() => expect(aplicar).toHaveBeenCalled());
@@ -97,13 +119,45 @@ describe("Editor", () => {
   });
 });
 
+describe("Editor · falas e personagens", () => {
+  it("rf_edt_18_personagens_renomeia_exclui_e_camadas_f", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const demo = await abrirDemo(nucleo);
+    const aplicar = vi.spyOn(nucleo, "aplicarEdicao");
+    montar({ nome: "editor" }, nucleo, demo);
+    // camadas F dos personagens em cima, A embaixo; sem faixa de takes
+    expect(await screen.findByRole("button", { name: /Selecionar camada F1, Capitã/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Selecionar camada A1, Áudio original/ })).toBeInTheDocument();
+    expect(screen.queryByText("Takes ativos")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Personagens" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Renomear Piloto" }));
+    fireEvent.change(screen.getByLabelText("Novo nome de Piloto"), { target: { value: "Copiloto" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar nome" }));
+    await waitFor(() => expect(aplicar).toHaveBeenCalledWith({ type: "rename_character", character: "piloto", name: "Copiloto" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Excluir Copiloto" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Excluir" }));
+    await waitFor(() => expect(aplicar).toHaveBeenCalledWith({ type: "delete_character", character: "piloto" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Selecionar camada F2/ })).not.toBeInTheDocument());
+  });
+
+  it("rf_edt_19_adicionar_faixa_de_audio", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const demo = await abrirDemo(nucleo);
+    const importar = vi.spyOn(nucleo, "importarAudio");
+    montar({ nome: "editor" }, nucleo, demo);
+    fireEvent.click(await screen.findByRole("button", { name: "Adicionar faixa de áudio" }));
+    await waitFor(() => expect(importar).toHaveBeenCalledWith("/simulado/Músicas/instrumental.mp3"));
+    expect(await screen.findByRole("button", { name: /Selecionar camada A3, instrumental/ })).toBeInTheDocument();
+  });
+});
+
 describe("Sala", () => {
   it("rf_loc_02_pegar_personagem_envia_claim_character", async () => {
     const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
     await abrirDemo(nucleo);
     const comando = vi.spyOn(nucleo, "comandoSessao");
     montar({ nome: "inicio" }, nucleo);
-    fireEvent.click(await screen.findByRole("button", { name: /Dublar com amigos/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Hospedar sala/ }));
     const pegar = await screen.findAllByRole("button", { name: /^(Pegar|Trocar)$/ });
     fireEvent.click(pegar[0]!);
     await waitFor(() =>
