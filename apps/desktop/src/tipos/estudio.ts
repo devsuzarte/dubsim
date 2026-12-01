@@ -94,6 +94,8 @@ export interface ResultadoResumo {
 export interface Perfil {
   id: string;
   nome: string;
+  /** Foto (imagem ou GIF até 4 MB), caminho absoluto no PC; null = iniciais. */
+  avatar: string | null;
   nivel: number;
   xp: number;
   xp_nivel_atual: number;

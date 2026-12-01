@@ -6,7 +6,7 @@ use dubsim_domain::{CharacterId, LineId, Ms, TakeId};
 use dubsim_effects::CadeiaConfig;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{ClipId, LayerId, LayerKind};
+use crate::model::{ClipId, LayerId, LayerKind, SourceId};
 
 /// CONTRATO: edição do projeto.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,14 +93,20 @@ pub enum Edit {
     DeleteCharacter {
         character: CharacterId,
     },
-    /// Marca a fala a partir do áudio (RF-EDT-18): o trecho `[start_ms, end_ms)` da
-    /// camada `layer` vai para a camada do personagem (criada se faltar) e vira a fala.
-    MarkLine {
-        layer: LayerId,
-        start_ms: Ms,
-        end_ms: Ms,
-        character: CharacterId,
-        text: String,
+    /// Divide a fala em duas no ponto `at_ms` (tesoura sobre a fala); a segunda parte
+    /// fica sem texto. Os takes da fala saem.
+    SplitLine {
+        line: LineId,
+        at_ms: Ms,
+    },
+    /// Nova camada de fundo (A) com o arquivo de áudio inteiro (mídia do projeto).
+    AddLayerFromSource {
+        source: SourceId,
+        name: String,
+    },
+    /// Exclui o arquivo de áudio e todos os clipes dele; camada que ficar vazia sai.
+    DeleteSource {
+        source: SourceId,
     },
     /// Marca uma fala (RF-EDT-14); o id é gerado.
     AddLine {

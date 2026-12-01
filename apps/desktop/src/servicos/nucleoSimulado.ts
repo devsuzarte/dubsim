@@ -114,23 +114,9 @@ function demoPonte(): Projeto {
       { id: "src-original", file: "audio/original.wav", duration_ms: 180_000, sample_rate: 48_000, channels: 2 },
       { id: "src-fundo", file: "audio/fundo.wav", duration_ms: 180_000, sample_rate: 48_000, channels: 2 },
     ],
-    // RF-EDT-18: cada personagem tem a camada F dele; cada clipe nela é uma fala
+    // 01/12/2026: A0 (áudio original, guia) e A1 (fundo); as falas são marcações (F)
     layers: [
-      camada("l-capita", "Capitã", { type: "character", character: "capita" }, [
-        clipe("c-c1", "src-original", 27_000, 4_500, "f1"),
-        clipe("c-c2", "src-original", 45_000, 5_000, "f2"),
-      ]),
-      camada("l-piloto", "Piloto", { type: "character", character: "piloto" }, [
-        clipe("c-p1", "src-original", 92_000, 4_000, "f3"),
-        clipe("c-p2", "src-original", 108_000, 4_500, "f4"),
-      ]),
-      camada("l-original", "Áudio original", { type: "original" }, [
-        clipe("c-o1", "src-original", 0, 27_000),
-        clipe("c-o2", "src-original", 31_500, 13_500),
-        clipe("c-o3", "src-original", 50_000, 42_000),
-        clipe("c-o4", "src-original", 96_000, 12_000),
-        clipe("c-o5", "src-original", 112_500, 67_500),
-      ]),
+      camada("l-original", "Áudio original", { type: "original" }, [clipe("c-o1", "src-original", 0, 180_000)]),
       camada("l-fundo", "Fundo", { type: "background" }, [clipe("c-f1", "src-fundo", 0, 180_000)]),
     ],
     characters: [
@@ -301,7 +287,8 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
   const perfis: Perfil[] = [
     {
       id: "perfil-1",
-      nome: "Jogador 1",
+      nome: "Dublador 0427",
+      avatar: null,
       nivel: 3,
       xp: 1240,
       xp_nivel_atual: 1000,
@@ -383,57 +370,24 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     }
   };
 
-  /** Camada F do personagem; cria abaixo das outras camadas de personagem se faltar. */
-  const camadaDoPersonagem = (p: Projeto, personagem: string): Camada => {
-    const existente = p.layers.find((l) => l.kind.type === "character" && l.kind.character === personagem);
-    if (existente) return existente;
-    const c = p.characters.find((x) => x.id === personagem);
-    if (!c) throw "Personagem não encontrado.";
-    const ultimo = p.layers.map((l) => l.kind.type).lastIndexOf("character");
-    const nova: Camada = {
-      id: novoId("camada"),
-      name: c.name,
-      kind: { type: "character", character: personagem },
-      volume_db: 0,
-      muted: false,
-      solo: false,
-      effects: cadeiaVazia(),
-      clips: [],
-    };
-    p.layers.splice(ultimo + 1, 0, nova);
-    return nova;
-  };
   const sobrepoe = (c: Camada, k: Clipe) =>
     c.clips.some((o) => o.id !== k.id && k.start_ms < o.start_ms + o.duration_ms && o.start_ms < k.start_ms + k.duration_ms);
-  /** RF-EDT-18: a fala acompanha os clipes dela (igual ao Rust). */
-  const sincronizarFalas = (p: Projeto, antes: Projeto) => {
-    const ligadasAntes = new Set(antes.layers.flatMap((l) => l.clips.map((c) => c.line).filter((x): x is string => !!x)));
-    const faixas = new Map<string, { s: number; e: number; ch: string }>();
-    for (const l of p.layers) {
-      if (l.kind.type !== "character") {
-        for (const c of l.clips) c.line = null;
-        continue;
-      }
-      for (const c of l.clips) {
-        if (!c.line) continue;
-        const f = faixas.get(c.line);
-        const fim = c.start_ms + c.duration_ms;
-        if (f) {
-          f.s = Math.min(f.s, c.start_ms);
-          f.e = Math.max(f.e, fim);
-        } else faixas.set(c.line, { s: c.start_ms, e: fim, ch: l.kind.character });
-      }
-    }
-    p.lines = p.lines.filter((l) => faixas.has(l.id) || !ligadasAntes.has(l.id));
-    const ficam = new Set(p.lines.map((l) => l.id));
-    p.takes = p.takes.filter((t) => ficam.has(t.line));
-    for (const k of Object.keys(p.active_takes)) if (!ficam.has(k)) delete p.active_takes[k];
-    for (const l of p.lines) {
-      const f = faixas.get(l.id);
-      if (f) Object.assign(l, { start_ms: f.s, end_ms: f.e, character: f.ch });
-    }
-    p.lines.sort((a, b) => a.start_ms - b.start_ms);
+
+  /** Revisão simulada do conteúdo da cena (no Rust: FNV-1a do JSON do conteúdo). */
+  const revisao = (p: Projeto) => {
+    const texto = JSON.stringify([p.duration_ms, p.sources, p.layers, p.characters, p.lines]);
+    let h = 2166136261;
+    for (let i = 0; i < texto.length; i++) h = Math.imul(h ^ texto.charCodeAt(i), 16777619);
+    return (h >>> 0).toString(16).padStart(8, "0");
   };
+  const roteiroDe = (p: Projeto) => ({
+    scene: p.id,
+    version: revisao(p),
+    name: p.name,
+    duration_ms: p.duration_ms,
+    characters: clonar(p.characters),
+    lines: clonar(p.lines),
+  });
 
   const aplicar = (p: Projeto, e: Edicao) => {
     switch (e.type) {
@@ -538,7 +492,6 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         let n = 2;
         while (p.characters.some((c) => c.id === id)) id = `${base}-${n++}`;
         p.characters.push({ id, name: nome });
-        camadaDoPersonagem(p, id);
         return;
       }
       case "rename_character": {
@@ -571,37 +524,41 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         if (!e.name.trim()) throw "O nome não pode ficar vazio.";
         p.name = e.name.trim();
         return;
-      case "mark_line": {
-        validarFala(p, e.start_ms, e.end_ms);
-        const ch = p.characters.find((x) => x.id === e.character);
-        if (!ch) throw "Escolha um personagem para a fala.";
-        const alvo = camadaDoPersonagem(p, e.character);
-        const origem = camadaDe(p, e.layer);
-        const linha = novoId("fala");
-        const fica: Clipe[] = [];
-        const vai: Clipe[] = [];
-        for (const k of origem.clips) {
-          const ks = k.start_ms;
-          const ke = k.start_ms + k.duration_ms;
-          if (ke <= e.start_ms || ks >= e.end_ms) {
-            fica.push(k);
-            continue;
-          }
-          if (ks < e.start_ms) fica.push({ ...k, duration_ms: e.start_ms - ks });
-          const ms = Math.max(ks, e.start_ms);
-          const me = Math.min(ke, e.end_ms);
-          vai.push({ ...k, id: ks < e.start_ms ? novoId("clipe") : k.id, source_in_ms: k.source_in_ms + (ms - ks), start_ms: ms, duration_ms: me - ms, line: linha });
-          if (ke > e.end_ms) fica.push({ ...k, id: novoId("clipe"), source_in_ms: k.source_in_ms + (e.end_ms - ks), start_ms: e.end_ms, duration_ms: ke - e.end_ms });
-        }
-        if (vai.length === 0) throw `Não há áudio na camada «${origem.name}» nesse trecho. Selecione um trecho com som.`;
-        origem.clips = fica.sort((a, b) => a.start_ms - b.start_ms);
-        for (const k of vai) {
-          if (sobrepoe(alvo, k)) throw `Já existe áudio de «${ch.name}» nesse trecho da camada dele.`;
-          alvo.clips.push(k);
-        }
-        alvo.clips.sort((a, b) => a.start_ms - b.start_ms);
-        p.lines.push({ id: linha, character: e.character, start_ms: e.start_ms, end_ms: e.end_ms, text: e.text });
+      case "split_line": {
+        const l = p.lines.find((x) => x.id === e.line);
+        if (!l) throw "Fala não encontrada.";
+        if (e.at_ms <= l.start_ms || e.at_ms >= l.end_ms) throw "O ponto de divisão precisa estar dentro da fala.";
+        p.takes = p.takes.filter((t) => t.line !== l.id);
+        delete p.active_takes[l.id];
+        p.lines.push({ id: novoId("fala"), character: l.character, start_ms: e.at_ms, end_ms: l.end_ms, text: "" });
+        l.end_ms = e.at_ms;
         p.lines.sort((a, b) => a.start_ms - b.start_ms);
+        return;
+      }
+      case "add_layer_from_source": {
+        const f = p.sources.find((x) => x.id === e.source);
+        if (!f) throw `O arquivo de áudio «${e.source}» não está no projeto.`;
+        p.layers.push({
+          id: novoId("camada"),
+          name: e.name,
+          kind: { type: "background" },
+          volume_db: 0,
+          muted: false,
+          solo: false,
+          effects: cadeiaVazia(),
+          clips: [{ id: novoId("clipe"), source: f.id, source_in_ms: 0, start_ms: 0, duration_ms: Math.min(f.duration_ms, p.duration_ms), gain_db: 0, line: null }],
+        });
+        return;
+      }
+      case "delete_source": {
+        if (!p.sources.some((x) => x.id === e.source)) throw `O arquivo de áudio «${e.source}» não está no projeto.`;
+        if (p.takes.some((t) => t.source === e.source)) throw "Este arquivo é usado por takes gravados e não pode ser excluído.";
+        p.layers = p.layers.filter((l) => {
+          const tinha = l.clips.length > 0;
+          l.clips = l.clips.filter((k) => k.source !== e.source);
+          return !(tinha && l.clips.length === 0);
+        });
+        p.sources = p.sources.filter((x) => x.id !== e.source);
         return;
       }
       case "add_line":
@@ -614,24 +571,13 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         const l = p.lines.find((x) => x.id === e.line);
         if (!l) throw "Fala não encontrada.";
         validarFala(p, e.start_ms, e.end_ms);
-        if (l.character !== e.character) {
-          const levar = p.layers.flatMap((c) => c.clips.filter((k) => k.line === l.id));
-          if (levar.length) {
-            for (const c of p.layers) c.clips = c.clips.filter((k) => k.line !== l.id);
-            const alvo = camadaDoPersonagem(p, e.character);
-            for (const k of levar) {
-              if (sobrepoe(alvo, k)) throw `Já existe áudio nesse trecho da camada «${alvo.name}».`;
-              alvo.clips.push(k);
-            }
-            alvo.clips.sort((a, b) => a.start_ms - b.start_ms);
-          }
-        }
         Object.assign(l, { character: e.character, start_ms: e.start_ms, end_ms: e.end_ms, text: e.text });
         p.lines.sort((a, b) => a.start_ms - b.start_ms);
         return;
       }
       case "delete_line":
-        if (p.active_takes[e.line]) throw "Esta fala tem take escolhido; remova a escolha de take antes de excluí-la.";
+        p.takes = p.takes.filter((t) => t.line !== e.line);
+        delete p.active_takes[e.line];
         p.lines = p.lines.filter((l) => l.id !== e.line);
         for (const c of p.layers) for (const k of c.clips) if (k.line === e.line) k.line = null;
         return;
@@ -831,6 +777,8 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         if (faltam.length)
           throw `A gravação não pode começar: falta atribuir ${faltam.map((x) => `«${x.name}»`).join(", ")} ou marcar como fora da sessão.`;
         if (Object.keys(v.assignments).length === 0) throw "A gravação não pode começar: nenhum personagem foi atribuído.";
+        const semCena = v.participants.filter((p) => v.scene_status[p.id] && !v.scene_status[p.id]!.ready);
+        if (semCena.length) throw `A gravação não pode começar: falta baixar a cena (${semCena.map((p) => p.name).join(", ")}).`;
         mudarEstado("recording");
         break;
       }
@@ -851,6 +799,56 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         so("review");
         mudarEstado("results");
         break;
+      case "scene_status":
+        v.scene_status[participante] = { ready: !!c.ready, progress: c.ready ? 100 : Math.min(99, Number(c.progress ?? 0)) };
+        break;
+      case "change_scene": {
+        exigirHost();
+        so("lobby", "character_selection", "results");
+        const script = c.script as SessionView["script"];
+        const prontos = (c.ready as string[] | undefined) ?? [];
+        v.script = script;
+        v.scene = script.scene;
+        v.assignments = {};
+        v.excluded = [];
+        v.finished = [];
+        v.takes = [];
+        v.consolidation = null;
+        v.premiere_plays = 0;
+        v.ready_for_results = [];
+        v.suggestions = v.suggestions.filter((x) => !(x.scene === script.scene && x.version === script.version));
+        for (const p of v.participants) {
+          const tem = p.id === v.host || prontos.includes(p.id) || p.id.endsWith("-simulado");
+          v.scene_status[p.id] = { ready: tem, progress: tem ? 100 : 0 };
+        }
+        v.state = "character_selection";
+        break;
+      }
+      case "new_round":
+        exigirHost();
+        so("results");
+        v.finished = [];
+        v.takes = [];
+        v.consolidation = null;
+        v.premiere_plays = 0;
+        v.ready_for_results = [];
+        s.terminou.clear();
+        v.state = "character_selection";
+        break;
+      case "suggest_scene": {
+        so("lobby", "character_selection", "results");
+        const ind = {
+          by: participante,
+          scene: String(c.scene),
+          version: String(c.version),
+          name: String(c.name),
+          duration_ms: Number(c.duration_ms),
+          characters: Number(c.characters),
+          lines: Number(c.lines),
+        };
+        v.suggestions = [...v.suggestions.filter((x) => !(x.scene === ind.scene && x.version === ind.version)), ind];
+        break;
+      }
       case "play_premiere":
         so("review", "results");
         v.premiere_plays += 1;
@@ -936,6 +934,8 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           falas: d.projeto.lines.length,
           classificacao: d.classificacao,
           atualizado_em_ms: d.atualizado,
+          cena_id: d.projeto.id,
+          versao: revisao(d.projeto),
         }));
     },
     async biblioteca() {
@@ -951,6 +951,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       const modelo = documentos.get(`${PASTA_BASE}/demo-ponte`) ?? [...documentos.values()][0];
       const projeto = modelo ? clonar(modelo.projeto) : projetoImportado(novoId("projeto"), nome, 42_000);
       projeto.name = nome;
+      projeto.id = novoId("cena"); // outra cena (código próprio), mesmo conteúdo de exemplo
       projeto.takes = [];
       projeto.active_takes = {};
       const pasta = registrar(projeto, null, Date.now());
@@ -1000,7 +1001,6 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       const d = exigirAberto();
       const copia = clonar(d.projeto);
       aplicar(copia, clonar(edicao));
-      sincronizarFalas(copia, d.projeto);
       d.desfazer.push(d.projeto);
       if (d.desfazer.length > 100) d.desfazer.shift();
       d.refazer = [];
@@ -1107,6 +1107,9 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           applied_events: 1,
           premiere_plays: 0,
           ready_for_results: [],
+          script: roteiroDe(d.projeto),
+          scene_status: {},
+          suggestions: [],
         },
         modo,
         excluidos: new Set(),
@@ -1153,6 +1156,10 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           applied_events: 1,
           premiere_plays: 0,
           ready_for_results: [],
+          script: roteiroDe(atual.projeto),
+          // simula quem ainda não tem a cena: precisa clicar em "Baixar a cena"
+          scene_status: { [perfilAtual.id]: { ready: false, progress: 0 } },
+          suggestions: [],
         },
         modo: "lan_host",
         excluidos: new Set(),
@@ -1166,7 +1173,53 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     },
     async infoSalaLan() {
       return lan ? { ...lan } : null;
-    },    async firewallLiberado() {
+    },
+    async sairSala() {
+      sessao = null;
+      lan = null;
+    },
+    async baixarCena() {
+      const ss = sessao;
+      if (!ss) throw "Sem sala.";
+      const eu = perfilAtual.id;
+      // download simulado: 0 → 100% em alguns passos
+      let pct = 0;
+      const passo = () => {
+        if (!sessao || sessao !== ss) return;
+        pct = Math.min(100, pct + 25);
+        ss.view.scene_status[eu] = { ready: pct >= 100, progress: pct };
+        emitirSessao();
+        if (pct < 100) depois(400, passo);
+      };
+      depois(200, passo);
+    },
+    async indicarCena(pasta) {
+      const d = documentos.get(pasta);
+      if (!d || !sessao) throw "Cena não encontrada.";
+      return nucleo.comandoSessao(perfilAtual.id, {
+        type: "suggest_scene",
+        scene: d.projeto.id,
+        version: revisao(d.projeto),
+        name: d.projeto.name,
+        duration_ms: d.projeto.duration_ms,
+        characters: d.projeto.characters.length,
+        lines: d.projeto.lines.length,
+      });
+    },
+    async trocarCena(pasta) {
+      const d = documentos.get(pasta);
+      if (!d || !sessao) throw "Cena não encontrada.";
+      atual = d;
+      canal.projeto.emitir(aberto(d));
+      const locaisNaSala = sessao.view.participants.filter((p) => !p.id.endsWith("-simulado")).map((p) => p.id);
+      return nucleo.comandoSessao(sessao.view.host, { type: "change_scene", script: roteiroDe(d.projeto), ready: locaisNaSala });
+    },
+    async usarIndicada(cena, versao) {
+      const d = [...documentos.values()].find((x) => x.projeto.id === cena && revisao(x.projeto) === versao);
+      if (!d) throw "Essa cena não está na sua biblioteca (o simulador não baixa do amigo).";
+      return nucleo.trocarCena(d.pasta);
+    },
+    async firewallLiberado() {
       return null;
     },
     async liberarFirewall() {
@@ -1282,6 +1335,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       const p: Perfil = {
         id: novoId("perfil"),
         nome,
+        avatar: null,
         nivel: 1,
         xp: 0,
         xp_nivel_atual: 0,
@@ -1291,6 +1345,19 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       };
       perfis.push(p);
       return clonar(p);
+    },
+    async renomearPerfil(nome) {
+      const n = nome.trim();
+      if (!n || n.length > 40) throw "Escreva um nome de 1 a 40 letras.";
+      perfilAtual.nome = n;
+      return clonar(perfilAtual);
+    },
+    async definirFotoPerfil(caminho) {
+      perfilAtual.avatar = caminho;
+      return clonar(perfilAtual);
+    },
+    urlDeArquivo(caminho) {
+      return caminho; // simulado: o caminho já é uma URL (data:/blob:)
     },
     async escolherPerfil(id) {
       const p = perfis.find((x) => x.id === id);
@@ -1308,6 +1375,9 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     },
     async escolherArquivoAudio() {
       return "/simulado/Músicas/instrumental.mp3";
+    },
+    async escolherImagem() {
+      return null; // o navegador não tem diálogo de arquivo aqui; a tela usa <input type=file>
     },
     async escolherPastaProjeto() {
       return `${PASTA_BASE}/demo-ponte`;

@@ -119,6 +119,23 @@ pub enum Event {
     ParticipantReadyForResults {
         participant: ParticipantId,
     },
+    /// Situação da cena num participante.
+    SceneStatusChanged {
+        participant: ParticipantId,
+        status: crate::SceneStatus,
+    },
+    /// O host trocou a cena: escolhas, gravações e pedidos zeram; quem não está em
+    /// `ready` precisa ter a nova cena.
+    SceneChanged {
+        script: Script,
+        ready: Vec<ParticipantId>,
+    },
+    /// Próxima rodada (resultados → escolha de personagens).
+    RoundRestarted,
+    /// Cena indicada por um participante.
+    SceneSuggested {
+        suggestion: crate::SceneSuggestion,
+    },
 }
 
 impl Event {
@@ -138,6 +155,10 @@ impl Event {
             Event::SessionConsolidated { .. } => "session_consolidated",
             Event::PremierePlayed { .. } => "premiere_played",
             Event::ParticipantReadyForResults { .. } => "participant_ready_for_results",
+            Event::SceneStatusChanged { .. } => "scene_status_changed",
+            Event::SceneChanged { .. } => "scene_changed",
+            Event::RoundRestarted => "round_restarted",
+            Event::SceneSuggested { .. } => "scene_suggested",
         }
     }
 }

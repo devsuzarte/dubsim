@@ -66,10 +66,11 @@ function trechosNaJanela(
 }
 
 /** Voz original da fala: a camada do personagem, senão o "Áudio original". */
+/** Onda mostrada na faixa da fala: só o A0 (áudio original), desde 01/12/2026. */
 function guiaDaFala(p: Projeto, f: Fala, a: number, b: number): Trecho[] {
-  const doPersonagem = p.layers.filter((l) => l.kind.type === "character" && l.kind.character === f.character);
-  const comAudio = doPersonagem.filter((l) => l.clips.some((k) => k.start_ms < f.end_ms && k.start_ms + k.duration_ms > f.start_ms));
-  const camadas = comAudio.length > 0 ? comAudio : p.layers.filter((l) => l.kind.type === "original");
+  void f;
+  const a0 = p.layers.filter((l) => l.kind.type === "original");
+  const camadas = a0.length > 0 ? a0 : p.layers;
   const itens = camadas.flatMap((l) =>
     l.clips.map((k) => ({ chave: k.id, fonte: k.source, inicio: k.start_ms, inicioNaFonte: k.source_in_ms, duracao: k.duration_ms })),
   );

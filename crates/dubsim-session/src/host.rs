@@ -276,6 +276,66 @@ impl HostSession {
             }
             Command::EndRecording => Ok(self.consolidation_events(ConsolidationTrigger::HostEnded)),
             Command::ConcludeReview => Ok(vec![self.state_change(SessionState::Results)]),
+            Command::SceneStatus { ready, progress } => Ok(vec![Event::SceneStatusChanged {
+                participant: from.clone(),
+                status: crate::SceneStatus {
+                    ready: *ready,
+                    progress: if *ready { 100 } else { (*progress).min(99) },
+                },
+            }]),
+            Command::ChangeScene { script, ready } => {
+                if let Err(erros) = script.validate() {
+                    return Err(reject(
+                        RejectionCode::InvalidScript,
+                        format!(
+                            "Essa cena não pode ser usada: {}",
+                            erros
+                                .iter()
+                                .map(|e| e.to_string())
+                                .collect::<Vec<_>>()
+                                .join("; ")
+                        ),
+                    ));
+                }
+                let mut events = vec![Event::SceneChanged {
+                    script: script.clone(),
+                    ready: ready.clone(),
+                }];
+                if self.data.state != SessionState::CharacterSelection {
+                    events.push(self.state_change(SessionState::CharacterSelection));
+                }
+                Ok(events)
+            }
+            Command::NewRound => Ok(vec![
+                Event::RoundRestarted,
+                self.state_change(SessionState::CharacterSelection),
+            ]),
+            Command::SuggestScene {
+                scene,
+                version,
+                name,
+                duration_ms,
+                characters,
+                lines,
+            } => {
+                if scene == &self.data.script.scene && version == &self.data.script.version {
+                    return Err(reject(
+                        RejectionCode::AlreadyCurrentScene,
+                        "Essa já é a cena da sala.",
+                    ));
+                }
+                Ok(vec![Event::SceneSuggested {
+                    suggestion: crate::SceneSuggestion {
+                        by: from.clone(),
+                        scene: scene.clone(),
+                        version: version.clone(),
+                        name: name.clone(),
+                        duration_ms: *duration_ms,
+                        characters: *characters,
+                        lines: *lines,
+                    },
+                }])
+            }
             Command::PlayPremiere => Ok(vec![Event::PremierePlayed {
                 participant: from.clone(),
             }]),
@@ -552,6 +612,22 @@ impl HostSession {
             return Err(reject(
                 RejectionCode::NoCharacterAssigned,
                 "A gravação não pode começar: nenhum personagem foi atribuído.",
+            ));
+        }
+        let sem_cena: Vec<String> = self
+            .data
+            .participants
+            .iter()
+            .filter(|p| self.data.scene_status.get(&p.id).is_some_and(|s| !s.ready))
+            .map(|p| p.name.clone())
+            .collect();
+        if !sem_cena.is_empty() {
+            return Err(reject(
+                RejectionCode::SceneNotReady,
+                format!(
+                    "A gravação não pode começar: falta baixar a cena ({}).",
+                    sem_cena.join(", ")
+                ),
             ));
         }
         Ok(vec![self.state_change(SessionState::Recording)])

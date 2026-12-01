@@ -2,18 +2,19 @@
 //! e com que ganho e efeitos. A regra de negócio fica aqui; a Frente A (`dubsim-audio`)
 //! só executa o plano.
 //!
-//! Regras (docs/dev/contratos-mvp.md §3.1):
-//! - `Editor`: respeita mudo e solo das camadas; takes ativos tocam. Com solo ligado em
-//!   alguma camada, só tocam as camadas em solo e os takes ativos das falas dos
-//!   personagens cujas camadas estão em solo.
-//! - `Rehearsal`: todas as camadas com a voz original (ignora mudo e solo); sem takes.
-//! - `Recording { line }`: todas as camadas (ignora mudo e solo); a camada do
-//!   personagem da fala e a camada `Original` ficam mudas na janela da fala, com
-//!   margem de [`MUTE_MARGIN_MS`]; takes ativos das outras falas tocam, o da própria
-//!   fala não.
-//! - `Export`: respeita mudo e volume, não solo; cada fala com take ativo silencia a
-//!   camada do seu personagem e a `Original` na janela da fala (com margem) e o take
-//!   ativo toca. Personagem sem take mantém a voz original.
+//! Regras desde 01/12/2026 (pedido do responsável do produto): a camada `Original` (A0)
+//! é a referência da cena — guia de quem dubla —, e **não entra no vídeo final**. O
+//! final é feito das camadas de fundo (A1, A2…: instrumental, playback, pedaços do
+//! original) e das vozes gravadas.
+//! - `Scene` (editor): todas as camadas, respeitando mudo e solo; sem takes.
+//! - `Editor` (estreia e nota) e `Export`: sem a `Original`; as outras camadas
+//!   (respeitando mudo; `Editor` também solo) e os takes ativos. Camada de personagem
+//!   antiga fica muda na janela das falas com take, com margem de [`MUTE_MARGIN_MS`].
+//! - `Rehearsal` e `RecordingWithGuide` (voz guia ligada): só a `Original`, que fica
+//!   muda nas janelas das outras falas com take; os takes das outras falas tocam. Sem
+//!   camada `Original` no projeto, tocam todas as camadas.
+//! - `Recording` (voz guia desligada): as camadas sem a `Original` e os takes das
+//!   outras falas; o take da própria fala nunca toca.
 //!
 //! Itens que passam do fim da cena são cortados no fim; itens que começam depois do
 //! fim, ou cujo arquivo não está no projeto, ficam fora do plano (`validate` acusa o
@@ -81,6 +82,10 @@ impl Project {
     /// projeto (clipes por início), depois takes ativos na ordem das falas.
     pub fn mix_plan(&self, purpose: MixPurpose) -> MixPlan {
         let any_solo = self.layers.iter().any(|l| l.solo);
+        let has_original = self
+            .layers
+            .iter()
+            .any(|l| matches!(l.kind, LayerKind::Original));
 
         // Janelas de silêncio da voz original.
         let mut character_windows: BTreeMap<&CharacterId, Vec<(Ms, Ms)>> = BTreeMap::new();
@@ -117,12 +122,15 @@ impl Project {
 
         let mut items = Vec::new();
         for layer in &self.layers {
+            let original = matches!(layer.kind, LayerKind::Original);
             let plays = match purpose {
-                MixPurpose::Editor | MixPurpose::Scene => !layer.muted && (!any_solo || layer.solo),
-                MixPurpose::Export => !layer.muted,
-                MixPurpose::Rehearsal { .. }
-                | MixPurpose::Recording { .. }
-                | MixPurpose::RecordingWithGuide { .. } => true,
+                MixPurpose::Scene => !layer.muted && (!any_solo || layer.solo),
+                MixPurpose::Editor => !layer.muted && (!any_solo || layer.solo) && !original,
+                MixPurpose::Export => !layer.muted && !original,
+                MixPurpose::Rehearsal { .. } | MixPurpose::RecordingWithGuide { .. } => {
+                    original || !has_original
+                }
+                MixPurpose::Recording { .. } => !original,
             };
             if !plays {
                 continue;

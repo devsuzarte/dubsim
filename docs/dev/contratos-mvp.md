@@ -227,8 +227,8 @@ Vídeo: a interface toca o `<video>` mudo e o escraviza ao evento `relogio` (cor
 Arquivo ZIP (`crates/dubsim-project/src/pacote.rs`): `dub.json` (manifesto: `formato`, `versao`,
 `nome`, `projeto_id`, `inclui_gravacoes`, `personagens`, `falas`, `duracao_ms`), `projeto.json` e os
 arquivos de mídia nos mesmos caminhos relativos do projeto. Gravações só com `incluir_gravacoes`.
-Importar cria uma pasta nova em `Documentos\Simulador de Dublagem`. Na LAN, o anfitrião envia a
-cena aos participantes como `cena.dub` (sem gravações). O instalador associa a extensão `.dub` ao app.
+Importar cria uma pasta nova em `Documentos\Simulador de Dublagem`. Na LAN, a cena só vai para o
+participante quando ele pede ("Baixar a cena", RF-LAN-14), como `cena.dub` (sem gravações). O instalador associa a extensão `.dub` ao app.
 
 ## Comandos novos (30/11/2026, noite)
 
@@ -242,3 +242,37 @@ cena aos participantes como `cena.dub` (sem gravações). O instalador associa a
 | `reproducao_tocar` | `deMs`, `ateMs?`, `comGravacoes?` (padrão `true`; o editor manda `false`) | — |
 
 Edições novas: `mark_line { layer, start_ms, end_ms, character, text }` e `rename_project { name }`. `Clip` ganhou `line?` (a fala que o clipe é). `InfoSalaLan` ganhou `enderecos`.
+
+## Revisão de 01/12/2026
+
+Camadas: V1 → A0 (`kind: original`, voz guia) → F1.. (falas, só marcações, sem áudio) → A1..
+(`kind: background`). Mixagem por finalidade (`MixPurpose`): `Scene` (editor, tudo, mudo/solo),
+`Editor` (estreia e nota, sem A0), `Export` (sem A0), `Rehearsal`/`RecordingWithGuide` (só A0;
+todas se não houver A0), `Recording` (sem A0).
+
+Cena: `Script` ganhou `name`; `version` = impressão digital do conteúdo (`Project::revision()`,
+FNV-1a 64 em hex); `scene` = `project.id`, que não muda ao editar. Mesma cena = mesmo
+`scene` e `version`.
+
+| Comando | Argumentos | Retorno |
+|---|---|---|
+| `sala_baixar_cena` | — | — (participante pede a cena; o progresso chega em `scene_status`) |
+| `sala_indicar_cena` | `pasta` | `SessionView` (envia `suggest_scene`) |
+| `sala_trocar_cena` | `pasta` | `SessionView` (anfitrião; envia `change_scene`) |
+| `sala_usar_indicada` | `cena`, `versao` | `SessionView` (anfitrião; usa a da biblioteca ou pede a quem indicou) |
+| `sessao_sair` | — | — (anfitrião fecha a sala; participante desconecta) |
+| `perfil_renomear` | `nome` | `Perfil` |
+| `perfil_foto` | `caminho \| null` | `Perfil` (PNG/JPG/WEBP/GIF até 4 MB, copiada para a pasta de dados; null tira) |
+
+Comandos de sessão novos (`sessao_comando`): `scene_status { ready, progress }`,
+`suggest_scene { scene, version, name, duration_ms, characters, lines }`,
+`change_scene { script, ready }` e `new_round` (só o host). Recusa nova: `scene_not_ready`.
+`SessionView` ganhou `script`, `scene_status` e `suggestions`. `Perfil` ganhou `avatar`
+(caminho ou null); a interface não mostra nível nem XP.
+
+Edições: `split_line { line, at_ms }`, `add_layer_from_source { source, name }`,
+`delete_source { source }`, `rename_project { name }`. `mark_line` saiu (falas são marcações:
+`add_line`/`update_line`). `Clip.line` ficou só para ler projetos antigos.
+
+LAN: mensagens do host `PedirIndicada { cena, versao }`; do participante `PedirCena`; evento de
+transporte `FileProgress { from, file_id, received, total }`.

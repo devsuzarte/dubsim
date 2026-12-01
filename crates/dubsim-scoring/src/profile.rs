@@ -53,6 +53,9 @@ pub struct Profile {
     pub id: String,
     /// Nome mostrado.
     pub nome: String,
+    /// Foto do perfil (imagem ou GIF, caminho absoluto no PC); `None` mostra as iniciais.
+    #[serde(default)]
+    pub avatar: Option<String>,
     /// Nível atual (começa em 1).
     pub nivel: u32,
     /// XP total acumulado.
@@ -72,6 +75,7 @@ impl Profile {
         let mut p = Self {
             id,
             nome,
+            avatar: None,
             nivel: 1,
             xp: 0,
             xp_nivel_atual: 0,
@@ -254,6 +258,46 @@ impl ProfileStore {
         self.persist(&next)?;
         self.data = next;
         Ok(profile)
+    }
+
+    /// Muda o nome do perfil e grava.
+    ///
+    /// # Erros
+    /// Os de [`ProfileStore::create`] para o nome; [`ScoringError::PerfilInexistente`].
+    pub fn rename(&mut self, id: &str, name: &str) -> Result<Profile, ScoringError> {
+        let nome = name.trim();
+        if nome.is_empty() || nome.chars().count() > MAX_NAME_CHARS {
+            return Err(ScoringError::NomeInvalido {
+                max: MAX_NAME_CHARS,
+            });
+        }
+        self.update(id, |p| p.nome = nome.to_string())
+    }
+
+    /// Troca (ou tira, com `None`) a foto do perfil e grava.
+    ///
+    /// # Erros
+    /// [`ScoringError::PerfilInexistente`]; falha de disco.
+    pub fn set_avatar(
+        &mut self,
+        id: &str,
+        avatar: Option<String>,
+    ) -> Result<Profile, ScoringError> {
+        self.update(id, |p| p.avatar = avatar)
+    }
+
+    fn update(&mut self, id: &str, f: impl FnOnce(&mut Profile)) -> Result<Profile, ScoringError> {
+        let mut next = self.data.clone();
+        let profile = next
+            .perfis
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| ScoringError::PerfilInexistente(id.to_string()))?;
+        f(profile);
+        let out = profile.clone();
+        self.persist(&next)?;
+        self.data = next;
+        Ok(out)
     }
 
     /// Registra uma cena concluída: soma XP, recalcula o nível, concede

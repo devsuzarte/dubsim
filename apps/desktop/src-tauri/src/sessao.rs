@@ -233,6 +233,53 @@ impl Sessoes {
         }
     }
 
+    /// "Sair da sala": encerra a sessão (anfitrião fecha a sala; convidado desconecta).
+    pub fn sair(&self) {
+        self.encerrar_anterior();
+    }
+
+    /// RF-LAN-14: participante pede a cena da sala ao anfitrião.
+    pub fn baixar_cena(&self) -> Resultado<()> {
+        match trava(&self.ativa).as_ref() {
+            Some(Ativa::Cliente(c)) => c.baixar_cena(),
+            _ => Err("Só quem entrou numa sala baixa a cena.".into()),
+        }
+    }
+
+    /// RF-LAN-15: participante indica uma cena da biblioteca dele.
+    pub fn indicar_cena(&self, app: &App, pasta: &Path) -> Resultado<SessionView> {
+        match trava(&self.ativa).as_ref() {
+            Some(Ativa::Cliente(c)) => c.indicar_cena(pasta)?,
+            _ => return Err("Só quem entrou numa sala indica cenas.".into()),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let v = self.view().ok_or("Sem sessão.")?;
+        app.emitir(evento::SESSAO, &v);
+        Ok(v)
+    }
+
+    /// RF-LAN-16: o anfitrião troca a cena sem fechar a sala.
+    pub fn trocar_cena(&self, app: &App, pasta: &Path) -> Resultado<SessionView> {
+        let h = match trava(&self.ativa).as_ref() {
+            Some(Ativa::Host(h)) => h.clone(),
+            _ => return Err("Só o anfitrião da sala troca a cena.".into()),
+        };
+        let v = h.trocar_cena(pasta)?;
+        app.emitir(evento::SESSAO, &v);
+        Ok(v)
+    }
+
+    /// RF-LAN-15: o anfitrião usa uma cena indicada.
+    pub fn usar_indicada(&self, app: &App, cena: &str, versao: &str) -> Resultado<SessionView> {
+        let h = match trava(&self.ativa).as_ref() {
+            Some(Ativa::Host(h)) => h.clone(),
+            _ => return Err("Só o anfitrião da sala escolhe a cena.".into()),
+        };
+        let v = h.usar_indicada(cena, versao)?;
+        app.emitir(evento::SESSAO, &v);
+        Ok(v)
+    }
+
     /// Comando de sessão vindo da interface em nome de um jogador local.
     pub fn comando(
         &self,
@@ -245,7 +292,12 @@ impl Sessoes {
             let mut g = trava(&self.ativa);
             match g.as_mut().ok_or("Nenhuma sessão ativa.")? {
                 Ativa::Local { host, .. } => {
+                    let nova = matches!(cmd, Command::NewRound);
                     comando_no_host(host, &de, cmd)?;
+                    // nova rodada: tudo do zero (as gravações da rodada anterior saem)
+                    if nova {
+                        app.nova_rodada()?;
+                    }
                     // estreia: ao entrar na revisão a cena montada toca sozinha (RF-EXP-08)
                     let v = host.view();
                     if v.state == SessionState::Review && v.premiere_plays == 0 {

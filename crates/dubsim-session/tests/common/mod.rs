@@ -156,6 +156,7 @@ pub fn big_script() -> Script {
     Script {
         scene: dubsim_domain::SceneId::new("teste-grande"),
         version: "1".into(),
+        name: String::new(),
         duration_ms: 60_000,
         characters: vec![
             ch("capita", "Capitã"),

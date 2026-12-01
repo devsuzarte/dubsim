@@ -43,7 +43,13 @@ fn rf_dub_01_roteiro_usa_id_do_projeto() {
     let p = cena();
     let s = p.to_script();
     assert_eq!(s.scene.as_str(), "ponte");
-    assert_eq!(s.version, "1");
+    // versão = impressão digital do conteúdo (RF-LAN-14): muda quando a cena muda
+    assert_eq!(s.version, p.revision());
+    assert_eq!(s.version.len(), 16);
+    let mut editada = p.clone();
+    editada.lines[0].text.push('!');
+    assert_ne!(editada.to_script().version, s.version);
+    assert_eq!(s.name, p.name);
     assert_eq!(s.duration_ms, CENA_MS);
     assert_eq!(s.characters, p.characters);
     assert_eq!(s.lines, p.lines);

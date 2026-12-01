@@ -3,7 +3,7 @@
 //! O remetente não faz parte do comando: ele é informado pelo transporte em
 //! [`crate::HostSession::handle`] (`from`).
 
-use dubsim_domain::{CharacterId, LineId, ParticipantId, TakeId};
+use dubsim_domain::{CharacterId, LineId, Ms, ParticipantId, SceneId, Script, TakeId};
 use serde::{Deserialize, Serialize};
 
 use crate::SessionState;
@@ -59,6 +59,25 @@ pub enum Command {
     PlayPremiere,
     /// O remetente quer ver a nota. Quando todos pedirem, a sessão vai para resultados.
     ReadyForResults,
+    /// Situação da cena da sala no remetente (tem / baixando com `progress` %).
+    SceneStatus { ready: bool, progress: u8 },
+    /// O host troca a cena da sala (sala, resultados ou escolha de personagens).
+    /// `ready`: participantes que já têm a nova cena (o host e os jogadores do PC dele).
+    ChangeScene {
+        script: Script,
+        ready: Vec<ParticipantId>,
+    },
+    /// O host abre a próxima rodada: todos voltam para a escolha de personagens.
+    NewRound,
+    /// O remetente indica uma cena da biblioteca dele para o host escolher.
+    SuggestScene {
+        scene: SceneId,
+        version: String,
+        name: String,
+        duration_ms: Ms,
+        characters: u32,
+        lines: u32,
+    },
     /// O host encerra a sessão (de qualquer estado, exceto encerrada).
     Close,
 }
@@ -83,6 +102,10 @@ impl Command {
             Command::ConcludeReview => "conclude_review",
             Command::PlayPremiere => "play_premiere",
             Command::ReadyForResults => "ready_for_results",
+            Command::SceneStatus { .. } => "scene_status",
+            Command::ChangeScene { .. } => "change_scene",
+            Command::NewRound => "new_round",
+            Command::SuggestScene { .. } => "suggest_scene",
             Command::Close => "close",
         }
     }
@@ -106,6 +129,10 @@ impl Command {
             Command::ConcludeReview => "concluir a revisão",
             Command::PlayPremiere => "tocar a estreia",
             Command::ReadyForResults => "pedir o resultado",
+            Command::SceneStatus { .. } => "informar a cena",
+            Command::ChangeScene { .. } => "trocar a cena",
+            Command::NewRound => "abrir a próxima rodada",
+            Command::SuggestScene { .. } => "indicar uma cena",
             Command::Close => "encerrar a sessão",
         }
     }
@@ -123,6 +150,8 @@ impl Command {
                 | Command::RecordTakeDelivered { .. }
                 | Command::EndRecording
                 | Command::ConcludeReview
+                | Command::ChangeScene { .. }
+                | Command::NewRound
                 | Command::Close
         )
     }
@@ -148,6 +177,11 @@ impl Command {
             | Command::EndRecording => state == S::Recording,
             Command::ConcludeReview | Command::ReadyForResults => state == S::Review,
             Command::PlayPremiere => matches!(state, S::Review | S::Results),
+            Command::SceneStatus { .. } => !matches!(state, S::Closed),
+            Command::ChangeScene { .. } | Command::SuggestScene { .. } => {
+                matches!(state, S::Lobby | S::CharacterSelection | S::Results)
+            }
+            Command::NewRound => state == S::Results,
         }
     }
 }

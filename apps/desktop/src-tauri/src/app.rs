@@ -51,6 +51,15 @@ pub trait Emissor: Send + Sync {
 
 pub type Resultado<T> = Result<T, String>;
 
+/// Foto do perfil: formatos aceitos e limite (4 MB).
+const FORMATOS_FOTO: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+const MAX_FOTO_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Nome do primeiro perfil, mudável depois ("Dublador 4821").
+fn nome_generico() -> String {
+    format!("Dublador {:04}", (agora_ms() / 7) % 10_000)
+}
+
 fn agora_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -368,7 +377,10 @@ impl App {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| format!("Áudio {n}"));
+        // o carregador de áudio do projeto precisa conhecer a fonte nova (bug de 01/12/2026:
+        // "o arquivo de áudio 'audio-2' não está no projeto")
         let r = self.com_projeto(|p| {
+            p.loader.add_source(fonte.clone());
             p.editor
                 .add_audio_layer(fonte, &nome)
                 .map_err(|e| e.to_string())
@@ -460,6 +472,73 @@ impl App {
         })?;
         self.registrar_recente(&aberto);
         Ok(aberto)
+    }
+
+    /// RF-LAN-14: procura na biblioteca a cena de id `cena` na revisão `versao`.
+    pub fn procurar_cena(&self, cena: &str, versao: &str) -> Option<PathBuf> {
+        let entradas = fs::read_dir(&self.pastas.projetos).ok()?;
+        for e in entradas.flatten() {
+            let pasta = e.path();
+            if let Ok(p) = dubsim_project::load(&pasta) {
+                if p.id.as_str() == cena && p.revision() == versao {
+                    return Some(pasta);
+                }
+            }
+        }
+        None
+    }
+
+    /// Abre uma cena da biblioteca para uma rodada na sala: sem os takes de rodadas
+    /// anteriores (apagados do disco) e, para quem não é o anfitrião, só leitura.
+    pub fn abrir_cena_para_rodada(
+        self: &Arc<Self>,
+        pasta: &Path,
+        somente_leitura: bool,
+    ) -> Resultado<ProjetoAberto> {
+        let projeto = dubsim_project::load(pasta).map_err(|e| e.to_string())?;
+        let projeto = if projeto.takes.is_empty() {
+            projeto
+        } else {
+            let mut ed = dubsim_project::Editor::new(projeto);
+            for a in ed.clear_takes() {
+                let _ = fs::remove_file(pasta.join(a));
+            }
+            let p = ed.project().clone();
+            dubsim_project::save(pasta, &p).map_err(|e| e.to_string())?;
+            p
+        };
+        let aberto = self.ativar(pasta.to_path_buf(), projeto, somente_leitura);
+        Ok(aberto)
+    }
+
+    /// Guarda um pacote `.dub` recebido pela rede e o importa na biblioteca (fica no PC
+    /// para não precisar baixar de novo). Devolve a pasta nova.
+    pub fn importar_bytes_na_biblioteca(&self, bytes: &[u8]) -> Resultado<PathBuf> {
+        let tmp = self.pastas.dados.join("tmp");
+        fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        let arquivo = tmp.join(format!("recebida-{}.dub", agora_ms()));
+        crate::sessao::gravar_duravel(&arquivo, bytes)?;
+        let r = (|| {
+            let manifesto = dubsim_project::ler_manifesto(&arquivo).map_err(|e| e.to_string())?;
+            let pasta = pasta_livre(&self.pastas.projetos, &manifesto.nome);
+            dubsim_project::importar_pacote(&arquivo, &pasta).map_err(|e| e.to_string())?;
+            Ok(pasta)
+        })();
+        let _ = fs::remove_file(&arquivo);
+        r
+    }
+
+    /// Pacote `.dub` (sem gravações) de uma cena da biblioteca, sem abri-la.
+    pub fn pacote_da_biblioteca(&self, pasta: &Path) -> Resultado<Vec<u8>> {
+        let projeto = dubsim_project::load(pasta).map_err(|e| e.to_string())?;
+        let tmp = self.pastas.dados.join("tmp");
+        fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        let destino = tmp.join(format!("indicada-{}.dub", agora_ms()));
+        dubsim_project::exportar_pacote(pasta, &projeto, &destino, false)
+            .map_err(|e| e.to_string())?;
+        let b = fs::read(&destino).map_err(|e| e.to_string());
+        let _ = fs::remove_file(&destino);
+        b
     }
 
     /// RF-DUB-12: cada rodada de dublagem começa do zero. Descarta os takes da rodada
@@ -620,6 +699,8 @@ impl App {
                 personagens: p.characters.len(),
                 falas: p.lines.len(),
                 atualizado_em_ms: atualizado,
+                cena_id: p.id.as_str().to_string(),
+                versao: p.revision(),
             });
         }
         lista.sort_by_key(|r| std::cmp::Reverse(r.atualizado_em_ms));
@@ -665,6 +746,8 @@ impl App {
                 falas: p.lines.len(),
                 classificacao: classificacao.or(anterior),
                 atualizado_em_ms: agora_ms(),
+                cena_id: p.id.as_str().to_string(),
+                versao: p.revision(),
             },
         );
         lista.truncate(20);
@@ -1096,6 +1179,9 @@ impl App {
                 dubsim_scoring::ProfileStore::open(&self.pastas.dados.join("perfis"))
                     .map_err(|e| e.to_string())?,
             );
+            // fotos de perfil visíveis para a interface (protocolo de assets)
+            self.emissor
+                .liberar_pasta(&self.pastas.dados.join("perfis").join("fotos"));
         }
         let store = g.as_mut().expect("aberto acima");
         let mut atual = trava(&self.perfil_atual);
@@ -1108,7 +1194,12 @@ impl App {
                 Some(id) => Some(id),
                 None => match store.list().into_iter().next() {
                     Some(p) => Some(p.id.clone()),
-                    None => Some(store.create("Jogador 1").map_err(|e| e.to_string())?.id),
+                    None => Some(
+                        store
+                            .create(&nome_generico())
+                            .map_err(|e| e.to_string())?
+                            .id,
+                    ),
                 },
             };
         }
@@ -1138,6 +1229,61 @@ impl App {
             Ok(p)
         })?;
         let _ = fs::write(self.pastas.dados.join("perfil-atual.txt"), id);
+        Ok(p)
+    }
+
+    /// Muda o nome do perfil atual.
+    pub fn renomear_perfil(&self, nome: &str) -> Resultado<dubsim_scoring::Profile> {
+        self.com_perfis(|s, atual| {
+            let id = atual.clone().unwrap_or_default();
+            s.rename(&id, nome).map_err(|e| e.to_string())
+        })
+    }
+
+    /// Foto do perfil atual: imagem ou GIF de até 4 MB, copiada para a pasta de dados.
+    /// `None` tira a foto (volta às iniciais).
+    pub fn definir_avatar(&self, caminho: Option<&Path>) -> Resultado<dubsim_scoring::Profile> {
+        let pasta = self.pastas.dados.join("perfis").join("fotos");
+        let destino = match caminho {
+            None => None,
+            Some(origem) => {
+                let ext = origem
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !FORMATOS_FOTO.contains(&ext.as_str()) {
+                    return Err("Use uma imagem PNG, JPG, WEBP ou GIF.".into());
+                }
+                let tamanho = fs::metadata(origem)
+                    .map_err(|e| format!("Não foi possível ler a imagem: {e}"))?
+                    .len();
+                if tamanho > MAX_FOTO_BYTES {
+                    return Err(format!(
+                        "A imagem tem {:.1} MB; o limite é 4 MB.",
+                        tamanho as f64 / 1_048_576.0
+                    ));
+                }
+                fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
+                let id = self.perfil_atual()?.id;
+                let arquivo = pasta.join(format!("{id}-{}.{ext}", agora_ms()));
+                fs::copy(origem, &arquivo)
+                    .map_err(|e| format!("Não foi possível copiar a imagem: {e}"))?;
+                self.emissor.liberar_pasta(&pasta);
+                Some(arquivo.to_string_lossy().into_owned())
+            }
+        };
+        let anterior = self.perfil_atual()?.avatar;
+        let p = self.com_perfis(|s, atual| {
+            let id = atual.clone().unwrap_or_default();
+            s.set_avatar(&id, destino).map_err(|e| e.to_string())
+        })?;
+        // a foto antiga só sai se estava na nossa pasta
+        if let Some(velha) = anterior {
+            if Path::new(&velha).starts_with(&pasta) && Some(&velha) != p.avatar.as_ref() {
+                let _ = fs::remove_file(velha);
+            }
+        }
         Ok(p)
     }
 

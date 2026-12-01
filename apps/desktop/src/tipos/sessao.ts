@@ -44,6 +44,40 @@ export interface SessionView {
   premiere_plays: number;
   /** participantes que pediram para ver a nota */
   ready_for_results: string[];
+  /** roteiro da cena da sala (personagens e falas), antes de ter a cena baixada */
+  script: RoteiroSessao;
+  /** quem já tem a cena e quem está baixando; sem entrada = tem a cena */
+  scene_status: Record<string, SituacaoCena>;
+  /** cenas indicadas pelos participantes */
+  suggestions: CenaIndicada[];
+}
+
+/** `Script` (dubsim-domain) */
+export interface RoteiroSessao {
+  scene: string;
+  /** revisão do conteúdo da cena */
+  version: string;
+  name: string;
+  duration_ms: number;
+  characters: { id: string; name: string }[];
+  lines: { id: string; character: string; start_ms: number; end_ms: number; text: string }[];
+}
+
+/** `SceneStatus` */
+export interface SituacaoCena {
+  ready: boolean;
+  progress: number;
+}
+
+/** `SceneSuggestion` */
+export interface CenaIndicada {
+  by: string;
+  scene: string;
+  version: string;
+  name: string;
+  duration_ms: number;
+  characters: number;
+  lines: number;
 }
 
 /** `DeliveredTake` */

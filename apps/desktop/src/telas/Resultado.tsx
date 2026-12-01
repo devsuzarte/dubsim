@@ -5,6 +5,8 @@
 // 2) Nota: depois da primeira exibição, cada jogador clica em "Ver resultado"
 //    (ready_for_results); a nota aparece quando todos clicarem (estado results).
 // Salvar = só o vídeo final (MP4). Sem pacote .dub e sem voltar ao editor aqui.
+// Revisão de 01/12/2026: sem XP/nível; com amigos, "Voltar ao lobby" (todos voltam para a
+// sala do anfitrião, rodada do zero) e "Sair da sala".
 import { useEffect, useRef, useState } from "react";
 import { useAcao, useApp, useEventoNucleo } from "../estado/contexto";
 import { cmd, jogadoresDoModo, prepararSozinho } from "../estado/sessao";
@@ -32,7 +34,7 @@ const FASES: Record<string, string> = {
 
 export function Resultado() {
   const app = useApp();
-  const { nucleo, navegar, projeto, sessao, modo, locais, perfil, recarregarPerfil, definirSessao, definirModo, anunciar } = app;
+  const { nucleo, navegar, projeto, sessao, modo, locais, perfil, recarregarPerfil, definirSessao, definirModo } = app;
   const { rodar, erro, setErro, ocupado } = useAcao();
   const [r, setR] = useState<ResultadoCena | null>(null);
   const [exportacao, setExportacao] = useState<ProgressoExportacao | null>(null);
@@ -43,7 +45,6 @@ export function Resultado() {
   const palco = useRef<HTMLDivElement | null>(null);
   const notaRef = useRef<HTMLSpanElement | null>(null);
   const pontosRef = useRef<HTMLSpanElement | null>(null);
-  const xpRef = useRef<HTMLSpanElement | null>(null);
   const exibicoesVistas = useRef(0);
   const estavaTocando = useRef(false);
 
@@ -68,7 +69,7 @@ export function Resultado() {
     setTocando((v) => (v === t ? v : t));
   });
 
-  // A nota só é calculada (e o XP registrado) na fase da nota.
+  // A nota só é calculada (e registrada no perfil) na fase da nota.
   useEffect(() => {
     if (fase !== "nota" || r) return;
     let vivo = true;
@@ -76,7 +77,6 @@ export function Resultado() {
       if (!vivo || !res) return;
       setR(res);
       void recarregarPerfil();
-      if (res.xp_ganho > 0) anunciar({ titulo: `+${res.xp_ganho} XP`, detalhe: "Resultado guardado no seu perfil", tom: "ciano" });
     });
     return () => {
       vivo = false;
@@ -88,7 +88,6 @@ export function Resultado() {
     if (!r) return;
     destacar(notaRef.current);
     if (pontosRef.current) animarNumero(pontosRef.current, 0, r.nota);
-    if (xpRef.current) animarNumero(xpRef.current, 0, r.xp_ganho, (v) => `+${Math.round(v)} XP`);
   }, [r]);
 
   useEventoNucleo<ProgressoExportacao>((n, f) => n.aoExportacao(f), setExportacao);
@@ -128,6 +127,15 @@ export function Resultado() {
   const meusNaSessao = locais.filter((j) => sessao?.participants.some((x) => x.id === j.id));
   const jaPedi = meusNaSessao.length > 0 && meusNaSessao.every((j) => sessao?.ready_for_results.includes(j.id));
   const comAmigos = participantes > 1;
+  const emSala = modo === "lan_host" || modo === "mesmo_pc";
+  const souHost = !!sessao && locais.some((j) => j.id === sessao.host);
+
+  // o anfitrião abriu a próxima rodada (ou trocou a cena): todos voltam para a sala dele
+  useEffect(() => {
+    if (modo === "lan_host" && sessao && (sessao.state === "character_selection" || sessao.state === "lobby")) {
+      navegar({ nome: "sala", aba: "amigos" });
+    }
+  }, [modo, sessao, navegar]);
 
   function rever() {
     if (tocando) {
@@ -167,12 +175,27 @@ export function Resultado() {
     await rodar(() => nucleo.exportarMp4(destino));
   }
 
+  async function voltarAoLobby() {
+    if (sessao && souHost && sessao.state === "results") {
+      const s = await rodar(() => nucleo.comandoSessao(sessao.host, { type: "new_round" }));
+      if (!s) return;
+      definirSessao(s);
+    }
+    navegar({ nome: "sala", aba: "amigos" });
+  }
+
+  async function sairDaSala() {
+    await rodar(async () => {
+      await nucleo.sairSala();
+      return true;
+    });
+    definirSessao(null);
+    definirModo(null, []);
+    navegar({ nome: "inicio" });
+  }
+
   async function dublarDeNovo() {
     if (!p) return;
-    if (comAmigos || modo === "lan_host") {
-      navegar({ nome: "sala", aba: "amigos" });
-      return;
-    }
     // nova rodada: começa do zero (o núcleo descarta as gravações anteriores)
     const jogadores = jogadoresDoModo("sozinho", perfil);
     const s = await rodar(async () => prepararSozinho(nucleo, await nucleo.iniciarSessao("sozinho", jogadores), p, jogadores[0]!.id));
@@ -229,7 +252,7 @@ export function Resultado() {
   return (
     <div className="tela tela--resultado" ref={raiz}>
       <header className="topo">
-        <BotaoVoltar rotulo="Voltar ao início" aoClicar={() => navegar({ nome: "inicio" })} />
+        {!emSala && <BotaoVoltar rotulo="Voltar ao início" aoClicar={() => navegar({ nome: "inicio" })} />}
         <span className="topo__titulo">{p ? `${p.name} · Resultado` : "Resultado"}</span>
         <span className="topo__espaco" />
       </header>
@@ -250,14 +273,7 @@ export function Resultado() {
                   <span className="placar__numero">
                     <span ref={pontosRef}>{r.nota}</span> pontos
                   </span>
-                  <span className="placar__xp" ref={xpRef}>
-                    +{r.xp_ganho} XP
-                  </span>
-                  {perfil && (
-                    <span className="texto-suave texto-pequeno">
-                      {perfil.nome} · nível {perfil.nivel}
-                    </span>
-                  )}
+                  {perfil && <span className="texto-suave texto-pequeno">{perfil.nome}</span>}
                 </div>
               </div>
 
@@ -339,12 +355,28 @@ export function Resultado() {
             </div>
           )}
           <span className="texto-suave texto-mini">Salva só o vídeo final (MP4) com as vozes de vocês.</span>
-          <button type="button" className="botao botao--contorno botao--alto" onClick={() => void dublarDeNovo()} disabled={!p || ocupado}>
-            Dublar de novo
-          </button>
-          <button type="button" className="botao botao--fantasma botao--alto" onClick={() => navegar({ nome: "inicio" })}>
-            Voltar ao início
-          </button>
+          {emSala ? (
+            <>
+              <button type="button" className="botao botao--contorno botao--alto" onClick={() => void voltarAoLobby()} disabled={ocupado}>
+                Voltar ao lobby
+              </button>
+              {modo === "lan_host" && !souHost && sessao?.state === "results" && (
+                <span className="texto-suave texto-mini">O anfitrião abre a próxima rodada; você volta para a sala junto.</span>
+              )}
+              <button type="button" className="botao botao--fantasma botao--alto" onClick={() => void sairDaSala()} disabled={ocupado}>
+                Sair da sala
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="botao botao--contorno botao--alto" onClick={() => void dublarDeNovo()} disabled={!p || ocupado}>
+                Dublar de novo
+              </button>
+              <button type="button" className="botao botao--fantasma botao--alto" onClick={() => navegar({ nome: "inicio" })}>
+                Voltar ao início
+              </button>
+            </>
+          )}
         </aside>
       </main>
     </div>

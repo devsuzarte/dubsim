@@ -345,6 +345,7 @@ fn rf_sco_06_perfil_serializa_com_os_campos_da_interface() {
     let esperado: BTreeSet<&str> = [
         "id",
         "nome",
+        "avatar",
         "nivel",
         "xp",
         "xp_nivel_atual",

@@ -24,18 +24,20 @@ import { corDoPersonagem } from "../util/cores";
 import { codigoDeTempo, fpsDe, mmss } from "../util/formato";
 import { LinhaDoTempo } from "./editor/LinhaDoTempo";
 import { PainelPropriedades } from "./editor/PainelPropriedades";
-import type { Ferramenta, Intervalo, Selecao } from "./editor/tipos";
+import type { Alvo, Ferramenta, Intervalo, Selecao } from "./editor/tipos";
 
-type Acao = Ferramenta | "dividir" | "excluir";
+type Acao = Ferramenta | "dividir";
 
+// Revisão de 01/12/2026: cada ferramenta age no clique (nenhum popup abre sozinho).
 const FERRAMENTAS: { id: Acao; nome: string; tecla: string; icone: NomeIcone; modo: boolean }[] = [
-  { id: "selecionar", nome: "Selecionar", tecla: "V", icone: "selecionar", modo: true },
-  { id: "cortar", nome: "Cortar", tecla: "C", icone: "cortar", modo: true },
-  { id: "fala", nome: "Marcar fala (arraste sobre o áudio)", tecla: "F", icone: "fala", modo: true },
+  { id: "selecionar", nome: "Selecionar e mover", tecla: "V", icone: "selecionar", modo: true },
+  { id: "cortar", nome: "Cortar no clique (clipe ou fala)", tecla: "C", icone: "cortar", modo: true },
+  { id: "fala", nome: "Marcar fala: clique no início e no fim, Enter confirma", tecla: "F", icone: "fala", modo: true },
   { id: "dividir", nome: "Dividir no cursor", tecla: "S", icone: "dividir", modo: false },
-  { id: "excluir", nome: "Excluir", tecla: "Del", icone: "excluir", modo: false },
-  { id: "volume", nome: "Volume", tecla: "G", icone: "volume", modo: true },
-  { id: "efeito", nome: "Efeito", tecla: "E", icone: "efeito", modo: true },
+  { id: "excluir", nome: "Excluir o que clicar", tecla: "X", icone: "excluir", modo: true },
+  { id: "volume", nome: "Volume do que clicar", tecla: "G", icone: "volume", modo: true },
+  { id: "efeito", nome: "Efeitos do que clicar", tecla: "E", icone: "efeito", modo: true },
+  { id: "editar", nome: "Editar o que clicar (fala, clipe, camada)", tecla: "P", icone: "ajustes", modo: true },
 ];
 
 const ZOOM_MIN = 1;
@@ -43,7 +45,7 @@ const ZOOM_MAX = 40;
 const FAIXAS_MIN = 160;
 const FAIXAS_PADRAO = 300;
 
-type Popup = null | "propriedades" | "midia" | "personagem" | "exportar";
+type Popup = null | "propriedades" | "nova-fala" | "midia" | "personagem" | "exportar";
 
 function emCampoDeTexto(alvo: EventTarget | null): boolean {
   if (!(alvo instanceof HTMLElement)) return false;
@@ -65,6 +67,9 @@ export function Editor() {
   const [nomePersonagem, setNomePersonagem] = useState("");
   const [renomeando, setRenomeando] = useState<{ id: string; nome: string } | null>(null);
   const [excluindo, setExcluindo] = useState<string | null>(null);
+  const [excluindoFonte, setExcluindoFonte] = useState<string | null>(null);
+  const [titulo, setTitulo] = useState<string | null>(null);
+  const [novaFala, setNovaFala] = useState({ personagem: "", nomeNovo: "", texto: "" });
   const [incluirGravacoes, setIncluirGravacoes] = useState(false);
   const [alturaFaixas, setAlturaFaixas] = useState(FAIXAS_PADRAO);
   const faixasRef = useRef<HTMLDivElement | null>(null);
@@ -203,27 +208,100 @@ export function Editor() {
     [aberto, selecao, editar],
   );
 
-  // Seleção pela linha do tempo: camada, fala e take abrem o popup de edição; clipe só é
-  // selecionado (cortar/dividir/excluir), a menos que a ferramenta seja Volume ou Efeito.
-  const selecionar = useCallback(
-    (s: Selecao) => {
-      setSelecao(s);
-      if (!s) return;
-      if (s.tipo !== "clipe" || ferramenta === "volume" || ferramenta === "efeito") {
-        setIntervalo(null);
-        setPopup("propriedades");
+  // Clique na linha do tempo: a ferramenta escolhida decide o que acontece.
+  const aoAcao = useCallback(
+    (alvo: Alvo, ms: number) => {
+      if (!aberto) return;
+      const p = aberto.projeto;
+      setAviso(null);
+      if (alvo.tipo === "personagem") {
+        // faixa F: renomear e excluir ficam no popup "Personagens"
+        if (ferramenta === "editar" || ferramenta === "excluir") setPopup("personagem");
+        return;
       }
+      const sel: Selecao = alvo;
+      switch (ferramenta) {
+        case "selecionar":
+          setSelecao(sel);
+          return;
+        case "cortar":
+          if (alvo.tipo === "clipe") void editar({ type: "split_clip", layer: alvo.camada, clip: alvo.clipe, at_ms: ms });
+          else if (alvo.tipo === "fala") void editar({ type: "split_line", line: alvo.fala, at_ms: ms });
+          else setAviso("Com a tesoura, clique sobre um clipe ou uma fala para cortar ali.");
+          return;
+        case "excluir":
+          if (alvo.tipo === "clipe") void editar({ type: "delete_clip", layer: alvo.camada, clip: alvo.clipe });
+          else if (alvo.tipo === "fala") void editar({ type: "delete_line", line: alvo.fala });
+          else void editar({ type: "delete_layer", layer: alvo.camada });
+          setSelecao(null);
+          return;
+        case "volume":
+        case "efeito":
+        case "editar":
+          if (alvo.tipo === "fala" && ferramenta !== "editar") {
+            setAviso("Volume e efeitos valem para clipes e camadas de áudio; para a fala use Editar (P).");
+            return;
+          }
+          setSelecao(sel);
+          setPopup("propriedades");
+          return;
+        case "fala":
+          return;
+      }
+      void p;
     },
-    [ferramenta],
+    [aberto, ferramenta, editar],
   );
 
-  const marcarIntervalo = useCallback((i: Intervalo | null) => {
-    setIntervalo(i);
-    if (i) {
-      setSelecao(null);
-      setPopup("propriedades");
+  // Ferramenta Fala: 1º clique = início, 2º = fim; as alças ajustam; Enter confirma.
+  const aoCliqueFala = useCallback(
+    (faixa: { camada?: string; personagem?: string }, ms: number) => {
+      const t = Math.round(ms);
+      setIntervalo((i) => {
+        if (i?.pendente) {
+          const ini = Math.min(i.inicio, t);
+          const fim = Math.max(i.inicio, t);
+          if (fim - ini < 100) return i;
+          return { ...i, personagem: i.personagem ?? faixa.personagem, inicio: ini, fim, pendente: false };
+        }
+        return { camada: faixa.camada, personagem: faixa.personagem, inicio: t, fim: t, pendente: true };
+      });
+      if (!faixa.camada && !faixa.personagem) setAviso("Marque a fala sobre o A0 (áudio original) ou numa faixa F de personagem.");
+    },
+    [],
+  );
+
+  const abrirNovaFala = useCallback(() => {
+    if (!aberto || !intervalo || intervalo.pendente) return;
+    const chars = aberto.projeto.characters;
+    setNovaFala({ personagem: intervalo.personagem ?? chars[0]?.id ?? "__novo__", nomeNovo: "", texto: "" });
+    setPopup("nova-fala");
+  }, [aberto, intervalo]);
+
+  async function confirmarNovaFala() {
+    if (!aberto || !intervalo || intervalo.pendente) return;
+    let personagem = novaFala.personagem;
+    if (personagem === "__novo__") {
+      const nome = novaFala.nomeNovo.trim();
+      if (!nome) return;
+      const antes = new Set(aberto.projeto.characters.map((c) => c.id));
+      const r = await editarProjeto({ type: "add_character", name: nome });
+      const novo = r?.projeto.characters.find((c) => !antes.has(c.id));
+      if (!novo) return;
+      personagem = novo.id;
     }
-  }, []);
+    const ok = await editar({
+      type: "add_line",
+      character: personagem,
+      start_ms: Math.round(intervalo.inicio),
+      end_ms: Math.round(intervalo.fim),
+      text: novaFala.texto.trim(),
+    });
+    if (ok) {
+      setIntervalo(null);
+      setPopup(null);
+    }
+  }
 
   const mudarZoom = useCallback((fator: number, ancoraX?: number) => {
     const area = faixasRef.current?.querySelector<HTMLElement>(".lt__rolagem");
@@ -290,6 +368,12 @@ export function Editor() {
       } else if (k === "v") escolherFerramenta("selecionar");
       else if (k === "c") escolherFerramenta("cortar");
       else if (k === "f") escolherFerramenta("fala");
+      else if (k === "x") escolherFerramenta("excluir");
+      else if (k === "p") escolherFerramenta("editar");
+      else if (e.key === "Enter" && intervalo && !intervalo.pendente) {
+        e.preventDefault();
+        abrirNovaFala();
+      }
       else if (k === "g") escolherFerramenta("volume");
       else if (k === "e") escolherFerramenta("efeito");
       else if (k === "s") dividirNoCursor();
@@ -308,7 +392,7 @@ export function Editor() {
     };
     window.addEventListener("keydown", aoTeclar);
     return () => window.removeEventListener("keydown", aoTeclar);
-  }, [popup, desfazer, refazer, salvar, tocarPausar, escolherFerramenta, dividirNoCursor, excluir, empurrar, pular]);
+  }, [popup, desfazer, refazer, salvar, tocarPausar, escolherFerramenta, dividirNoCursor, excluir, empurrar, pular, intervalo, abrirNovaFala]);
 
   // divisória entre o vídeo e as faixas (arrastar ou setas)
   const arrastoDivisoria = useRef<{ y: number; h: number } | null>(null);
@@ -326,7 +410,20 @@ export function Editor() {
     else if (e.key === "ArrowDown") setAlturaFaixas((h) => limitarAltura(h - 24));
   }
 
-  // o núcleo cria a camada F do personagem junto (RF-EDT-18)
+  async function salvarTitulo() {
+    const nome = (titulo ?? "").trim();
+    setTitulo(null);
+    if (nome && aberto && nome !== aberto.projeto.name) await editar({ type: "rename_project", name: nome });
+  }
+
+  async function novaCamadaDaFonte(fonte: string, nome: string) {
+    if (await editar({ type: "add_layer_from_source", source: fonte, name: nome })) setAviso(`Camada nova com «${nome}» embaixo das outras.`);
+  }
+
+  async function excluirFonte(fonte: string) {
+    if (await editar({ type: "delete_source", source: fonte })) setExcluindoFonte(null);
+  }
+
   async function criarPersonagem(nome: string) {
     if (await editar({ type: "add_character", name: nome })) setNomePersonagem("");
   }
@@ -399,9 +496,7 @@ export function Editor() {
 
   const p = aberto.projeto;
   const tituloPopup =
-    intervalo !== null
-      ? "Marcar fala"
-      : selecao?.tipo === "clipe"
+    selecao?.tipo === "clipe"
         ? "Clipe"
         : selecao?.tipo === "camada"
           ? "Camada"
@@ -413,10 +508,25 @@ export function Editor() {
     <div className="tela tela--editor" style={{ ["--altura-faixas" as string]: `${alturaFaixas}px` }}>
       <header className="topo topo--editor">
         <BotaoVoltar rotulo="Voltar ao início" aoClicar={() => navegar({ nome: "inicio" })} />
-        <span className="topo__titulo">
-          {p.name}
-          {aberto.alterado && <span className="topo__nao-salvo"> · não salvo</span>}
-        </span>
+        {titulo === null ? (
+          <button type="button" className="topo__titulo topo__titulo--editavel" aria-label={`Nome do projeto: ${p.name} (clique para mudar)`} title="Clique para mudar o nome" onClick={() => setTitulo(p.name)}>
+            {p.name}
+            {aberto.alterado && <span className="topo__nao-salvo"> · não salvo</span>}
+          </button>
+        ) : (
+          <input
+            className="entrada topo__titulo-entrada"
+            aria-label="Nome do projeto"
+            value={titulo}
+            autoFocus
+            onChange={(e) => setTitulo(e.target.value)}
+            onBlur={() => void salvarTitulo()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void salvarTitulo();
+              if (e.key === "Escape") setTitulo(null);
+            }}
+          />
+        )}
         <span className="topo__espaco" />
         <button type="button" className="icone-botao" aria-label="Exportar" title="Exportar (.dub, MP4, WAV)" onClick={() => setPopup("exportar")}>
           <Icone nome="baixar" tamanho={18} />
@@ -530,19 +640,16 @@ export function Editor() {
         </div>
       </div>
 
-      <div
-        className="editor__faixas"
-        ref={faixasRef}
-        onDoubleClick={() => selecao?.tipo === "clipe" && setPopup("propriedades")}
-      >
+      <div className="editor__faixas" ref={faixasRef}>
         <LinhaDoTempo
           aberto={aberto}
           ferramenta={ferramenta}
           selecao={selecao}
           intervalo={intervalo}
           zoom={zoom}
-          aoSelecionar={selecionar}
-          aoIntervalo={marcarIntervalo}
+          aoAcao={aoAcao}
+          aoCliqueFala={aoCliqueFala}
+          aoIntervalo={setIntervalo}
           aoEditar={editar}
           aoPosicionar={posicionar}
           aoAviso={setAviso}
@@ -551,11 +658,8 @@ export function Editor() {
 
       <Modal
         titulo={tituloPopup}
-        aberto={popup === "propriedades" && (selecao !== null || intervalo !== null)}
-        aoFechar={() => {
-          setPopup(null);
-          setIntervalo(null);
-        }}
+        aberto={popup === "propriedades" && selecao !== null}
+        aoFechar={() => setPopup(null)}
       >
         <PainelPropriedades
           aberto={aberto}
@@ -565,11 +669,51 @@ export function Editor() {
           aoEditar={editar}
           aoEditarProjeto={editarProjeto}
           aoSelecionar={setSelecao}
-          aoLimparIntervalo={() => {
-            setIntervalo(null);
-            setPopup(null);
-          }}
+          aoLimparIntervalo={() => setPopup(null)}
         />
+      </Modal>
+
+      <Modal titulo="Nova fala" aberto={popup === "nova-fala" && !!intervalo} aoFechar={() => setPopup(null)} largura="estreita">
+        <form
+          className="form-inline"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void confirmarNovaFala();
+          }}
+        >
+          <span className="texto-pequeno mono">
+            {intervalo ? `${codigoDeTempo(intervalo.inicio, fps)} – ${codigoDeTempo(intervalo.fim, fps)}` : ""}
+          </span>
+          <label className="campo">
+            <span className="campo__rotulo">Personagem</span>
+            <select className="selecao" value={novaFala.personagem} onChange={(e) => setNovaFala({ ...novaFala, personagem: e.target.value })}>
+              {p.characters.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+              <option value="__novo__">+ Novo personagem…</option>
+            </select>
+          </label>
+          {novaFala.personagem === "__novo__" && (
+            <label className="campo">
+              <span className="campo__rotulo">Nome do novo personagem</span>
+              <input className="entrada" value={novaFala.nomeNovo} placeholder="Ex.: Ogro" onChange={(e) => setNovaFala({ ...novaFala, nomeNovo: e.target.value })} />
+            </label>
+          )}
+          <label className="campo">
+            <span className="campo__rotulo">Texto da fala (opcional)</span>
+            <input className="entrada" value={novaFala.texto} autoFocus placeholder="O que o personagem diz" onChange={(e) => setNovaFala({ ...novaFala, texto: e.target.value })} />
+          </label>
+          <div className="linha-botoes">
+            <button type="submit" className="botao botao--laranja botao--pequeno" disabled={novaFala.personagem === "__novo__" && !novaFala.nomeNovo.trim()}>
+              Confirmar fala (Enter)
+            </button>
+            <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => setPopup(null)}>
+              Ajustar o trecho
+            </button>
+          </div>
+        </form>
       </Modal>
 
       <Modal
@@ -676,12 +820,41 @@ export function Editor() {
             </span>
           )}
         </div>
-        {p.sources.map((s) => (
-          <div key={s.id} className="cartao-midia cartao-midia--linha">
-            <span className="cartao-midia__nome">{s.file.split("/").pop()}</span>
-            <span className="texto-suave texto-pequeno">{mmss(s.duration_ms)}</span>
-          </div>
-        ))}
+        {p.sources.map((s) => {
+          const nome = s.file.split("/").pop() ?? s.id;
+          const usos = p.layers.reduce((n, l) => n + l.clips.filter((k) => k.source === s.id).length, 0);
+          return (
+            <div key={s.id} className="cartao-midia cartao-midia--linha">
+              <span className="cartao-midia__nome">
+                {nome}
+                <span className="texto-suave texto-pequeno">
+                  {" "}
+                  · {mmss(s.duration_ms)} · {usos} {usos === 1 ? "clipe" : "clipes"}
+                </span>
+              </span>
+              {excluindoFonte === s.id ? (
+                <span className="linha-botoes">
+                  <span className="texto-pequeno">Apagar esta mídia e os {usos} clipes dela?</span>
+                  <button type="button" className="botao botao--perigo botao--pequeno" onClick={() => void excluirFonte(s.id)}>
+                    Apagar
+                  </button>
+                  <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => setExcluindoFonte(null)}>
+                    Cancelar
+                  </button>
+                </span>
+              ) : (
+                <span className="linha-botoes">
+                  <button type="button" className="icone-botao" aria-label={`Nova camada com ${nome}`} title="Nova camada com este áudio" onClick={() => void novaCamadaDaFonte(s.id, nome.replace(/\.[^.]+$/, ""))}>
+                    <Icone nome="camadas" tamanho={16} />
+                  </button>
+                  <button type="button" className="icone-botao" aria-label={`Excluir mídia ${nome}`} title="Excluir esta mídia (tira todos os clipes dela do projeto)" onClick={() => setExcluindoFonte(s.id)}>
+                    <Icone nome="excluir" tamanho={16} />
+                  </button>
+                </span>
+              )}
+            </div>
+          );
+        })}
         <button type="button" className="botao botao--tracejado" onClick={() => void adicionarFaixaDeAudio()}>
           <Icone nome="musica" tamanho={16} /> Adicionar faixa de áudio (instrumental, música, efeito)
         </button>

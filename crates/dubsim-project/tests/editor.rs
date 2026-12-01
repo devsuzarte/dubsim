@@ -54,7 +54,7 @@ fn rf_edt_11_dividir_preserva_audio() {
     assert_eq!(b.id.as_str(), "clipe-4", "id novo determinístico e único");
     assert_eq!(a.source, b.source);
     // Mesmo som: os dois pedaços cobrem exatamente o mesmo trecho do arquivo.
-    let plano = e.project().mix_plan(MixPurpose::Editor);
+    let plano = e.project().mix_plan(MixPurpose::Scene);
     let originais: Vec<_> = plano
         .items
         .iter()
@@ -242,14 +242,14 @@ fn rf_edt_12_mover_clipe_para_camada_do_personagem() {
         name: "Capitã".into(),
     })
     .unwrap();
-    // RF-EDT-18: o personagem já ganha a camada F dele, acima das camadas de áudio
-    assert_eq!(e.project().layers[0].id.as_str(), "camada-2");
-    assert_eq!(
-        e.project().layers[0].kind,
-        LayerKind::Character {
-            character: pid("capita")
-        }
-    );
+    e.apply(Edit::AddLayer {
+        name: "Capitã".into(),
+        kind: LayerKind::Character {
+            character: pid("capita"),
+        },
+    })
+    .unwrap();
+    assert_eq!(e.project().layers[1].id.as_str(), "camada-2");
     e.apply(Edit::SplitClip {
         layer: lid("camada-1"),
         clip: cid("clipe-1"),
@@ -617,27 +617,17 @@ fn rf_edt_14_editar_fala_reordena() {
 }
 
 #[test]
-fn rf_edt_14_fala_com_takes_nao_e_excluida() {
+fn rf_edt_14_excluir_fala_leva_os_takes_da_rodada() {
     let mut e = editor();
     let (t, s) = take("t1", "fala-2", 2_000, 2_000);
     e.add_take(t, s).unwrap();
-    let err = e
-        .apply(Edit::DeleteLine {
-            line: fid("fala-2"),
-        })
-        .unwrap_err();
-    assert_eq!(
-        err,
-        EditError::LineHasTakes {
-            line: fid("fala-2"),
-            count: 1
-        }
-    );
     e.apply(Edit::DeleteLine {
-        line: fid("fala-1"),
+        line: fid("fala-2"),
     })
     .unwrap();
     assert_eq!(e.project().lines.len(), 2);
+    assert!(e.project().takes.is_empty(), "takes só valem na rodada");
+    assert!(e.project().active_takes.is_empty());
 }
 
 #[test]
@@ -705,119 +695,6 @@ fn rf_edt_14_excluir_personagem_leva_as_falas_e_mantem_o_audio() {
     // desfazer traz tudo de volta
     assert!(e.undo());
     assert_eq!(e.project().lines.len(), falas_antes);
-}
-
-// ---------- RF-EDT-18 a fala é o clipe na camada do personagem ----------
-
-#[test]
-fn rf_edt_18_marcar_fala_leva_o_trecho_para_a_camada_do_personagem() {
-    let mut e = Editor::new(importado());
-    e.apply(Edit::AddCharacter {
-        name: "Ogro".into(),
-    })
-    .unwrap();
-    e.apply(Edit::AddCharacter {
-        name: "Cavaleira".into(),
-    })
-    .unwrap();
-    // F1 Ogro em cima de F2 Cavaleira, as duas acima do áudio
-    let nomes: Vec<_> = e.project().layers.iter().map(|l| l.name.as_str()).collect();
-    assert_eq!(&nomes[..2], &["Ogro", "Cavaleira"]);
-    let original = e.project().layers[2].id.clone();
-    e.apply(Edit::MarkLine {
-        layer: original.clone(),
-        start_ms: 4_000,
-        end_ms: 6_000,
-        character: pid("ogro"),
-        text: "Saia do meu pântano!".into(),
-    })
-    .unwrap();
-    // falas sobrepostas de personagens diferentes podem existir
-    e.apply(Edit::MarkLine {
-        layer: original.clone(),
-        start_ms: 6_000,
-        end_ms: 9_000,
-        character: pid("cavaleira"),
-        text: String::new(),
-    })
-    .unwrap();
-    let p = e.project();
-    assert_eq!(p.lines.len(), 2);
-    let ogro = &p.layers[0].clips;
-    assert_eq!(ogro.len(), 1);
-    assert_eq!(
-        (ogro[0].start_ms, ogro[0].source_in_ms, ogro[0].duration_ms),
-        (4_000, 4_000, 2_000)
-    );
-    assert_eq!(ogro[0].line.as_ref(), Some(&p.lines[0].id));
-    // o áudio original ficou sem os dois trechos, que agora estão nas camadas F
-    let resto: Vec<_> = camada(p, original.as_str())
-        .clips
-        .iter()
-        .map(|c| (c.start_ms, c.start_ms + c.duration_ms))
-        .collect();
-    assert!(
-        resto.iter().all(|&(s, f)| f <= 4_000 || s >= 9_000),
-        "{resto:?}"
-    );
-    // mover o clipe move a fala
-    let clipe = ogro[0].id.clone();
-    let f1 = p.layers[0].id.clone();
-    e.apply(Edit::MoveClip {
-        layer: f1.clone(),
-        clip: clipe.clone(),
-        to_layer: f1.clone(),
-        start_ms: 3_500,
-    })
-    .unwrap();
-    let l = &e.project().lines[0];
-    assert_eq!(
-        (l.start_ms, l.end_ms, l.character.as_str()),
-        (3_500, 5_500, "ogro")
-    );
-    // levar o clipe para a camada da Cavaleira troca o personagem da fala
-    let f2 = e.project().layers[1].id.clone();
-    e.apply(Edit::MoveClip {
-        layer: f1.clone(),
-        clip: clipe.clone(),
-        to_layer: f2.clone(),
-        start_ms: 1_000,
-    })
-    .unwrap();
-    let l = e
-        .project()
-        .lines
-        .iter()
-        .find(|l| l.start_ms == 1_000)
-        .unwrap();
-    assert_eq!(l.character.as_str(), "cavaleira");
-    // excluir o clipe exclui a fala
-    e.apply(Edit::DeleteClip {
-        layer: f2,
-        clip: clipe,
-    })
-    .unwrap();
-    assert_eq!(e.project().lines.len(), 1);
-}
-
-#[test]
-fn rf_edt_18_marcar_fala_sem_audio_e_recusado() {
-    let mut e = Editor::new(importado());
-    e.apply(Edit::AddCharacter {
-        name: "Ogro".into(),
-    })
-    .unwrap();
-    let f1 = e.project().layers[0].id.clone();
-    let err = e
-        .apply(Edit::MarkLine {
-            layer: f1,
-            start_ms: 1_000,
-            end_ms: 2_000,
-            character: pid("ogro"),
-            text: String::new(),
-        })
-        .unwrap_err();
-    assert!(matches!(err, EditError::NoAudioInRange { .. }));
 }
 
 #[test]
@@ -1117,4 +994,61 @@ fn rf_dub_12_nova_rodada_descarta_os_takes() {
     // desfazer não traz o take de volta
     assert!(e.undo());
     assert!(e.project().takes.is_empty());
+}
+
+// ---------- 01/12/2026: falas como marcações, mídia do projeto ----------
+
+#[test]
+fn tesoura_divide_a_fala_em_duas() {
+    let mut e = editor();
+    let f = e.project().lines[0].clone();
+    let meio = (f.start_ms + f.end_ms) / 2;
+    e.apply(Edit::SplitLine {
+        line: f.id.clone(),
+        at_ms: meio,
+    })
+    .unwrap();
+    let p = e.project();
+    let a = p.lines.iter().find(|l| l.id == f.id).unwrap();
+    assert_eq!((a.start_ms, a.end_ms), (f.start_ms, meio));
+    let b = p
+        .lines
+        .iter()
+        .find(|l| l.start_ms == meio && l.character == f.character)
+        .unwrap();
+    assert_eq!(b.end_ms, f.end_ms);
+    assert!(e
+        .apply(Edit::SplitLine {
+            line: f.id,
+            at_ms: f.start_ms,
+        })
+        .is_err());
+}
+
+#[test]
+fn midia_nova_camada_e_excluir_fonte() {
+    let mut e = Editor::new(importado());
+    let fonte = e.project().sources[0].id.clone();
+    let antes = e.project().layers.len();
+    e.apply(Edit::AddLayerFromSource {
+        source: fonte.clone(),
+        name: "Partes do original".into(),
+    })
+    .unwrap();
+    let p = e.project();
+    assert_eq!(p.layers.len(), antes + 1);
+    assert_eq!(p.layers.last().unwrap().kind, LayerKind::Background);
+    // excluir a mídia tira todos os clipes dela e as camadas que ficaram vazias
+    e.apply(Edit::DeleteSource {
+        source: fonte.clone(),
+    })
+    .unwrap();
+    let p = e.project();
+    assert!(p.sources.iter().all(|s| s.id != fonte));
+    assert!(p
+        .layers
+        .iter()
+        .all(|l| l.clips.iter().all(|c| c.source != fonte)));
+    assert!(e.undo());
+    assert!(e.project().sources.iter().any(|s| s.id == fonte));
 }

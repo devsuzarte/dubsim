@@ -69,6 +69,16 @@ export interface Nucleo {
   iniciarSessao(modo: ModoSessao, jogadores: JogadorLocal[]): Promise<SessionView>;
   entrarSalaLan(codigoOuEndereco: string, nome: string): Promise<SessionView>;
   infoSalaLan(): Promise<InfoSalaLan | null>;
+  /** Sala (participante): pede a cena ao anfitrião; o progresso vem na sessão (scene_status). */
+  baixarCena(): Promise<void>;
+  /** Sai da sala/sessão (anfitrião fecha a sala; convidado desconecta). */
+  sairSala(): Promise<void>;
+  /** Sala (participante): indica uma cena da biblioteca deste PC. */
+  indicarCena(pasta: string): Promise<SessionView>;
+  /** Sala (anfitrião): troca a cena sem fechar a sala. */
+  trocarCena(pasta: string): Promise<SessionView>;
+  /** Sala (anfitrião): usa uma cena indicada (da biblioteca ou pedida a quem indicou). */
+  usarIndicada(cena: string, versao: string): Promise<SessionView>;
   /** Windows: a regra do app no Firewall existe? null fora do Windows. */
   firewallLiberado(): Promise<boolean | null>;
   /** Windows: cria a regra de entrada do app no Firewall (pede confirmação do Windows). */
@@ -91,11 +101,17 @@ export interface Nucleo {
   listarPerfis(): Promise<Perfil[]>;
   criarPerfil(nome: string): Promise<Perfil>;
   escolherPerfil(id: string): Promise<Perfil>;
+  renomearPerfil(nome: string): Promise<Perfil>;
+  /** Foto do perfil (PNG/JPG/WEBP/GIF até 4 MB); null tira a foto. */
+  definirFotoPerfil(caminho: string | null): Promise<Perfil>;
+  /** URL para mostrar um arquivo local (foto do perfil) no app. */
+  urlDeArquivo(caminho: string): string;
 
   // Diálogos do sistema
   escolherArquivoMp4(): Promise<string | null>;
   escolherArquivoDub(): Promise<string | null>;
   escolherArquivoAudio(): Promise<string | null>;
+  escolherImagem(): Promise<string | null>;
   escolherPastaProjeto(): Promise<string | null>;
   escolherDestino(nomeSugerido: string, extensao: "mp4" | "wav" | "dub"): Promise<string | null>;
 
@@ -122,6 +138,11 @@ export const COMANDOS = {
   renomearCena: "biblioteca_renomear",
   importarAudio: "midia_importar_audio",
   firewallLiberado: "lan_firewall_estado",
+  baixarCena: "sala_baixar_cena",
+  sairSala: "sessao_sair",
+  indicarCena: "sala_indicar_cena",
+  trocarCena: "sala_trocar_cena",
+  usarIndicada: "sala_usar_indicada",
   liberarFirewall: "lan_firewall_liberar",
   aplicarEdicao: "editor_aplicar",
   desfazer: "editor_desfazer",
@@ -149,6 +170,8 @@ export const COMANDOS = {
   listarPerfis: "perfis_listar",
   criarPerfil: "perfil_criar",
   escolherPerfil: "perfil_escolher",
+  renomearPerfil: "perfil_renomear",
+  definirFotoPerfil: "perfil_foto",
 } as const;
 
 /** Nomes dos eventos Tauri emitidos pelo Rust. */
@@ -168,7 +191,7 @@ function ouvir<T>(evento: string, f: (v: T) => void): Promise<Cancelar> {
 
 /** Implementação real, via Tauri. Os argumentos vão em camelCase (o Tauri converte para snake_case). */
 export function criarNucleoTauri(
-  dialogos: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | "escolherArquivoAudio" | "escolherPastaProjeto" | "escolherDestino">,
+  dialogos: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | "escolherArquivoAudio" | "escolherImagem" | "escolherPastaProjeto" | "escolherDestino">,
   converterCaminho: (caminhoAbsoluto: string) => string,
 ): Nucleo {
   const c = COMANDOS;
@@ -184,6 +207,11 @@ export function criarNucleoTauri(
     renomearCena: (pasta, nome) => invoke(c.renomearCena, { pasta, nome }),
     importarAudio: (caminho) => invoke(c.importarAudio, { caminho }),
     firewallLiberado: () => invoke(c.firewallLiberado),
+    baixarCena: () => invoke(c.baixarCena),
+    sairSala: () => invoke(c.sairSala),
+    indicarCena: (pasta) => invoke(c.indicarCena, { pasta }),
+    trocarCena: (pasta) => invoke(c.trocarCena, { pasta }),
+    usarIndicada: (cena, versao) => invoke(c.usarIndicada, { cena, versao }),
     liberarFirewall: () => invoke(c.liberarFirewall),
     aplicarEdicao: (edicao) => invoke(c.aplicarEdicao, { edicao }),
     desfazer: () => invoke(c.desfazer),
@@ -213,6 +241,9 @@ export function criarNucleoTauri(
     listarPerfis: () => invoke(c.listarPerfis),
     criarPerfil: (nome) => invoke(c.criarPerfil, { nome }),
     escolherPerfil: (id) => invoke(c.escolherPerfil, { id }),
+    renomearPerfil: (nome) => invoke(c.renomearPerfil, { nome }),
+    definirFotoPerfil: (caminho) => invoke(c.definirFotoPerfil, { caminho }),
+    urlDeArquivo: (caminho) => converterCaminho(caminho),
     ...dialogos,
     aoRelogio: (f) => ouvir(EVENTOS.relogio, f),
     aoNivelEntrada: (f) => ouvir(EVENTOS.nivelEntrada, f),

@@ -152,7 +152,9 @@ export type Edicao =
   | { type: "set_layer_solo"; layer: string; solo: boolean }
   | { type: "set_layer_effects"; layer: string; effects: CadeiaEfeitos }
   | { type: "rename_project"; name: string }
-  | { type: "mark_line"; layer: string; start_ms: Ms; end_ms: Ms; character: string; text: string }
+  | { type: "split_line"; line: string; at_ms: Ms }
+  | { type: "add_layer_from_source"; source: string; name: string }
+  | { type: "delete_source"; source: string }
   | { type: "add_character"; name: string }
   | { type: "rename_character"; character: string; name: string }
   | { type: "delete_character"; character: string }
@@ -184,4 +186,7 @@ export interface ProjetoResumo {
   /** classificação da última cena concluída ("S", "A", ...), se houver */
   classificacao: string | null;
   atualizado_em_ms: number;
+  /** código da cena (o mesmo depois de editada) e revisão do conteúdo */
+  cena_id?: string;
+  versao?: string;
 }

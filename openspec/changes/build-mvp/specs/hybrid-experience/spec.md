@@ -92,7 +92,7 @@ A reprodução do vídeo SHALL acompanhar o relógio do áudio sem saltos visív
 - **THEN** o cursor branco da faixa da fala está na mesma posição de tempo que o áudio ouvido, com erro de no máximo um quadro de tela
 
 ### Requirement: RF-EXP-08 Estreia antes da nota
-Quando todos concluírem (ou o jogador sozinho acionar "Concluir"), o sistema SHALL mostrar a cena dublada em destaque e tocá-la do início para todos ao mesmo tempo, com botão para maximizar o vídeo e para rever (rever também toca para todos). O botão "Ver resultado" SHALL ser liberado depois que a cena tocar uma vez; a nota SHALL aparecer quando todos os jogadores clicarem nele. Na tela da nota, o vídeo continua disponível para rever e maximizar.
+Quando todos concluírem (ou o jogador sozinho acionar "Concluir"), o sistema SHALL mostrar a cena dublada em destaque e tocá-la do início para todos ao mesmo tempo, sem o áudio original (A0), com botão para maximizar o vídeo e para rever (rever também toca para todos). O botão "Ver resultado" SHALL ser liberado depois que a cena tocar uma vez; a nota SHALL aparecer quando todos os jogadores clicarem nele. Na tela da nota, o vídeo continua disponível para rever e maximizar.
 
 #### Scenario: Estreia sozinho
 - **WHEN** o jogador sozinho aciona "Concluir"
@@ -101,3 +101,10 @@ Quando todos concluírem (ou o jogador sozinho acionar "Concluir"), o sistema SH
 #### Scenario: Ver resultado com amigos
 - **WHEN** a cena terminou de tocar e um de dois jogadores clica em "Ver resultado"
 - **THEN** ele vê "Esperando os outros…" e a nota aparece para os dois quando o segundo clicar
+
+### Requirement: RF-EXP-09 Ações da tela da nota
+A tela da nota MUST NOT mostrar XP nem nível, e o "Fala por fala" MUST NOT oferecer refazer fala. Sozinho, a nota SHALL oferecer "Dublar de novo" e "Voltar ao início"; no multijogador, "Voltar ao lobby" e "Sair da sala" (RF-LAN-16).
+
+#### Scenario: Nota no multijogador
+- **WHEN** a nota aparece numa sala na rede
+- **THEN** a tela mostra "Voltar ao lobby" e "Sair da sala", sem "Dublar de novo" e sem XP

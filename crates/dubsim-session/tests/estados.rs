@@ -322,3 +322,106 @@ fn rf_exp_08_quem_sai_nao_trava_a_nota() {
     let ev = ok(&mut host, ANA, Command::Leave);
     assert_eq!(states_from_events(&ev), vec![SessionState::Results]);
 }
+
+// ---------- sala: cena baixada, troca de cena, nova rodada, indicação (01/12/2026) ----------
+
+#[test]
+fn rf_lan_14_gravacao_so_comeca_com_todos_com_a_cena() {
+    let mut host = two_players_in(SessionState::CharacterSelection);
+    ok(&mut host, HOST, claim("capita"));
+    ok(&mut host, ANA, claim("piloto"));
+    ok(
+        &mut host,
+        ANA,
+        Command::SceneStatus {
+            ready: false,
+            progress: 40,
+        },
+    );
+    assert_eq!(host.view().scene_status[&p(ANA)].progress, 40);
+    let r = rejected(&mut host, HOST, Command::StartRecording);
+    assert_eq!(r.code, RejectionCode::SceneNotReady);
+    ok(
+        &mut host,
+        ANA,
+        Command::SceneStatus {
+            ready: true,
+            progress: 0,
+        },
+    );
+    assert_eq!(host.view().scene_status[&p(ANA)].progress, 100);
+    ok(&mut host, HOST, Command::StartRecording);
+}
+
+#[test]
+fn rf_lan_16_trocar_cena_zera_a_rodada_e_pede_a_cena_nova() {
+    let mut host = two_players_in(SessionState::Results);
+    let mut nova = dubsim_domain::Script::demo();
+    nova.scene = dubsim_domain::SceneId::new("outra-cena");
+    nova.version = "abc".into();
+    let ev = ok(
+        &mut host,
+        HOST,
+        Command::ChangeScene {
+            script: nova,
+            ready: vec![],
+        },
+    );
+    assert_eq!(
+        states_from_events(&ev),
+        vec![SessionState::CharacterSelection]
+    );
+    let v = host.view();
+    assert_eq!(v.script.scene.as_str(), "outra-cena");
+    assert!(v.assignments.is_empty());
+    assert!(
+        !v.scene_status[&p(ANA)].ready,
+        "Ana precisa baixar a cena nova"
+    );
+    assert!(v.scene_status[&p(HOST)].ready);
+    // nova rodada só nos resultados e só pelo host
+    let r = rejected(&mut host, ANA, Command::NewRound);
+    assert!(matches!(
+        r.code,
+        RejectionCode::InvalidState | RejectionCode::NotHost
+    ));
+}
+
+#[test]
+fn rf_lan_16_nova_rodada_volta_para_a_escolha() {
+    let mut host = two_players_in(SessionState::Results);
+    let antes = host.view().assignments.clone();
+    let ev = ok(&mut host, HOST, Command::NewRound);
+    assert_eq!(
+        states_from_events(&ev),
+        vec![SessionState::CharacterSelection]
+    );
+    let v = host.view();
+    assert_eq!(v.assignments, antes, "os personagens ficam");
+    assert!(v.finished.is_empty() && v.premiere_plays == 0);
+}
+
+#[test]
+fn rf_lan_15_indicar_cena() {
+    let mut host = two_players_in(SessionState::CharacterSelection);
+    let indicar = |cena: &str| Command::SuggestScene {
+        scene: dubsim_domain::SceneId::new(cena),
+        version: "v1".into(),
+        name: "Trailer".into(),
+        duration_ms: 42_000,
+        characters: 2,
+        lines: 5,
+    };
+    ok(&mut host, ANA, indicar("trailer"));
+    ok(&mut host, ANA, indicar("trailer")); // repetida não duplica
+    let v = host.view();
+    assert_eq!(v.suggestions.len(), 1);
+    assert_eq!(v.suggestions[0].by, p(ANA));
+    let atual = v.script.scene.to_string();
+    let mut mesma = indicar(&atual);
+    if let Command::SuggestScene { version, .. } = &mut mesma {
+        *version = v.script.version.clone();
+    }
+    let r = rejected(&mut host, ANA, mesma);
+    assert_eq!(r.code, RejectionCode::AlreadyCurrentScene);
+}

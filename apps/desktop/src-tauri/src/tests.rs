@@ -89,9 +89,46 @@ fn rf_sco_06_perfil_padrao_criado_na_primeira_vez() {
     assert_eq!(app.perfil_atual().unwrap().id, novo.id);
 }
 
+#[test]
+fn perfil_nome_generico_renomear_e_foto() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _) = app_de_teste(dir.path());
+    let p = app.perfil_atual().unwrap();
+    assert!(
+        p.nome.starts_with("Dublador "),
+        "nome inicial genérico: {}",
+        p.nome
+    );
+    assert_eq!(app.renomear_perfil("  Benjamin ").unwrap().nome, "Benjamin");
+    assert!(app.renomear_perfil("   ").is_err());
+
+    let gif = dir.path().join("eu.gif");
+    std::fs::write(&gif, b"GIF89a").unwrap();
+    let com_foto = app.definir_avatar(Some(&gif)).unwrap();
+    let foto = com_foto.avatar.clone().expect("foto");
+    assert!(Path::new(&foto).exists() && foto.ends_with(".gif"));
+
+    let grande = dir.path().join("grande.png");
+    std::fs::write(&grande, vec![0u8; 4 * 1024 * 1024 + 1]).unwrap();
+    assert!(app
+        .definir_avatar(Some(&grande))
+        .unwrap_err()
+        .contains("4 MB"));
+    let txt = dir.path().join("a.txt");
+    std::fs::write(&txt, b"x").unwrap();
+    assert!(app.definir_avatar(Some(&txt)).is_err());
+
+    let sem = app.definir_avatar(None).unwrap();
+    assert!(sem.avatar.is_none());
+    assert!(
+        !Path::new(&foto).exists(),
+        "a foto antiga sai da pasta de dados"
+    );
+}
+
 // ------------------------------------------------------------------ ponta a ponta
 
-use dubsim_domain::CharacterId;
+use dubsim_domain::{CharacterId, ParticipantId};
 use dubsim_project::Edit;
 use dubsim_session::{Command, SessionState};
 use std::time::{Duration, Instant};
@@ -364,11 +401,37 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
         .unwrap()
         .id
         .to_string();
+    // RF-LAN-14: o amigo vê a sala (com o roteiro) antes de ter a cena; a cena só vem
+    // quando ele pede, e até lá a gravação não começa
+    assert_eq!(view.script.lines.len(), 1);
     assert!(
-        esperar(Duration::from_secs(10), || amigo.projeto_aberto().is_ok()),
-        "a cena chegou ao participante pelo pacote .dub"
+        esperar(Duration::from_secs(5), || {
+            host.sessoes.view().is_some_and(|v| {
+                v.scene_status
+                    .get(&ParticipantId::new(&id_amigo))
+                    .is_some_and(|s| !s.ready)
+            })
+        }),
+        "o anfitrião sabe que o amigo ainda não tem a cena"
+    );
+    assert!(amigo.projeto_aberto().is_err(), "nada foi baixado sozinho");
+    amigo.sessoes.baixar_cena().unwrap();
+    assert!(
+        esperar(Duration::from_secs(10), || {
+            host.sessoes.view().is_some_and(|v| {
+                v.scene_status
+                    .get(&ParticipantId::new(&id_amigo))
+                    .is_some_and(|s| s.ready)
+            })
+        }),
+        "a cena chegou e o amigo avisou que está pronto"
     );
     assert_eq!(amigo.projeto_aberto().unwrap().projeto.lines.len(), 1);
+    assert_eq!(
+        amigo.biblioteca().len(),
+        1,
+        "a cena ficou na biblioteca do amigo (não precisa baixar de novo)"
+    );
 
     amigo
         .sessoes

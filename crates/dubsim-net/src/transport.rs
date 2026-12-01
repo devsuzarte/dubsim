@@ -251,13 +251,28 @@ impl State {
                 let Some(link) = self.peers.get_mut(from) else {
                     return;
                 };
-                if let Some(a) = link.assembling.get_mut(&FileId::new(arquivo)) {
+                let file_id = FileId::new(arquivo);
+                let mut progresso = None;
+                if let Some(a) = link.assembling.get_mut(&file_id) {
                     if a.broken || indice != a.next_index {
                         a.broken = true;
                     } else {
+                        let antes = a.data.len() as u64 * 100 / a.size.max(1);
                         a.data.extend_from_slice(&data);
                         a.next_index += 1;
+                        let agora = a.data.len() as u64 * 100 / a.size.max(1);
+                        if agora > antes {
+                            progresso = Some((a.data.len() as u64, a.size));
+                        }
                     }
+                }
+                if let Some((received, total)) = progresso {
+                    self.push(TransportEvent::FileProgress {
+                        from: from.clone(),
+                        file_id,
+                        received,
+                        total,
+                    });
                 }
             }
             Conteudo::ArquivoFim { arquivo } => {

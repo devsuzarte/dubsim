@@ -61,6 +61,12 @@ pub enum RejectionCode {
     AlreadyFinished,
     /// Participante já pediu para ver o resultado.
     AlreadyReady,
+    /// Alguém ainda não tem a cena da sala.
+    SceneNotReady,
+    /// Roteiro da nova cena inválido.
+    InvalidScript,
+    /// A cena indicada já é a da sala.
+    AlreadyCurrentScene,
 }
 
 impl RejectionCode {
@@ -93,6 +99,9 @@ impl RejectionCode {
             RejectionCode::DuplicateTake => "duplicate_take",
             RejectionCode::AlreadyFinished => "already_finished",
             RejectionCode::AlreadyReady => "already_ready",
+            RejectionCode::SceneNotReady => "scene_not_ready",
+            RejectionCode::InvalidScript => "invalid_script",
+            RejectionCode::AlreadyCurrentScene => "already_current_scene",
         }
     }
 }

@@ -126,10 +126,33 @@ impl Project {
     }
 
     /// Roteiro para o núcleo de sessão: cena = id do projeto, versão "1".
+    /// Revisão do conteúdo da cena (RF-LAN-14): muda quando vídeo, áudio, camadas,
+    /// personagens ou falas mudam; não muda com o nome, os takes nem o salvamento. O id
+    /// da cena (`self.id`) fica o mesmo depois de editada e de exportada em `.dub`.
+    /// FNV-1a de 64 bits sobre o JSON desses campos (igual em todo PC e compilação).
+    pub fn revision(&self) -> String {
+        let conteudo = serde_json::json!({
+            "duration_ms": self.duration_ms,
+            "video": self.video,
+            "sources": self.sources,
+            "layers": self.layers,
+            "characters": self.characters,
+            "lines": self.lines,
+        });
+        let bytes = serde_json::to_vec(&conteudo).unwrap_or_default();
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        format!("{h:016x}")
+    }
+
     pub fn to_script(&self) -> Script {
         Script {
             scene: SceneId::new(self.id.as_str()),
-            version: "1".to_string(),
+            version: self.revision(),
+            name: self.name.clone(),
             duration_ms: self.duration_ms,
             characters: self.characters.clone(),
             lines: self.lines.clone(),

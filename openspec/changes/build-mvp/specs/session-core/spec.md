@@ -1,5 +1,17 @@
 ## ADDED Requirements
 
+### Requirement: RF-SES-14 Cena da sessão e nova rodada
+A visão da sessão SHALL trazer o roteiro da cena (`script`, com nome e versão), a situação da cena por participante (`scene_status`; sem entrada = tem a cena) e as cenas indicadas (`suggestions`). Só o host SHALL poder enviar `change_scene` e `new_round`, que limpam personagens, takes e pedidos de nota e voltam à escolha de personagens. `start_recording` MUST ser recusado com `scene_not_ready` enquanto alguém não estiver pronto.
+
+#### Scenario: Nova rodada
+- **WHEN** a sessão está em resultados e o host envia `new_round`
+- **THEN** a sessão volta para a escolha de personagens, sem donos nem takes
+
+#### Scenario: Convidado tenta trocar a cena
+- **WHEN** um participante que não é o host envia `change_scene`
+- **THEN** o comando é recusado com o código `not_host`
+
+
 ### Requirement: RF-SES-13 Revisão como estreia para todos
 Na revisão e nos resultados, qualquer participante SHALL poder enviar `play_premiere`, que toca a cena montada do início para todos (contador `premiere_plays`). Cada participante SHALL enviar `ready_for_results` para pedir a nota, e quando todos os presentes tiverem pedido a sessão MUST ir para resultados.
 

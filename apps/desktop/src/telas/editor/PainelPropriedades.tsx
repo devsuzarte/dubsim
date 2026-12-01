@@ -58,13 +58,7 @@ export function PainelPropriedades(props: Props) {
   const camadaSel =
     selecao?.tipo === "clipe" || selecao?.tipo === "camada" ? p.layers.find((l) => l.id === selecao.camada) : undefined;
   const clipeSel = selecao?.tipo === "clipe" ? camadaSel?.clips.find((k) => k.id === selecao.clipe) : undefined;
-  // fala: selecionada direto (fala antiga, sem clipe) ou pelo clipe dela na camada F
-  const falaSel =
-    selecao?.tipo === "fala"
-      ? p.lines.find((l) => l.id === selecao.fala)
-      : clipeSel?.line
-        ? p.lines.find((l) => l.id === clipeSel.line)
-        : undefined;
+  const falaSel = selecao?.tipo === "fala" ? p.lines.find((l) => l.id === selecao.fala) : undefined;
 
   return (
     <div className="propriedades">
@@ -79,7 +73,7 @@ export function PainelPropriedades(props: Props) {
 
       {camadaSel && (
         <>
-          <Rotulo>{falaSel ? "ÁUDIO DA FALA" : clipeSel ? "CLIPE SELECIONADO" : "CAMADA SELECIONADA"}</Rotulo>
+          <Rotulo>{clipeSel ? "CLIPE SELECIONADO" : "CAMADA SELECIONADA"}</Rotulo>
           <div className="cartao-prop" style={{ borderColor: corDaCamada(p, camadaSel) }} ref={volumeRef}>
             <div className="cartao-prop__topo">
               <span className="quadradinho" style={{ background: corDaCamada(p, camadaSel) }} aria-hidden="true" />
@@ -109,7 +103,7 @@ export function PainelPropriedades(props: Props) {
               aoConfirmar={(v) => void props.aoEditar({ type: "set_layer_volume", layer: camadaSel.id, volume_db: v })}
             />
             <label className="campo">
-              <span className="campo__rotulo">Personagem da camada</span>
+              <span className="campo__rotulo">Tipo da camada</span>
               <select
                 className="selecao"
                 value={valorDoTipo(camadaSel.kind)}
@@ -117,13 +111,11 @@ export function PainelPropriedades(props: Props) {
                   void props.aoEditar({ type: "set_layer_kind", layer: camadaSel.id, kind: tipoDoValor(e.target.value) })
                 }
               >
-                {p.characters.map((c) => (
-                  <option key={c.id} value={`personagem:${c.id}`}>
-                    {c.name}
-                  </option>
-                ))}
-                <option value="background">Fundo (sem personagem)</option>
-                <option value="original">Áudio original</option>
+                <option value="original">A0 · áudio original (guia; fica fora do vídeo final)</option>
+                <option value="background">A · instrumental, playback, pedaço do original (vai para o vídeo final)</option>
+                {camadaSel.kind.type === "character" && (
+                  <option value={valorDoTipo(camadaSel.kind)}>Voz de personagem (projeto antigo)</option>
+                )}
               </select>
             </label>
             {!clipeSel && <RenomearCamada camadaId={camadaSel.id} nome={camadaSel.name} aoEditar={props.aoEditar} />}
@@ -151,7 +143,7 @@ export function PainelPropriedades(props: Props) {
 
       {falaSel && <PainelFala {...props} projeto={p} falaId={falaSel.id} />}
 
-      {!falaSel && <MarcarFala {...props} projeto={p} />}
+
     </div>
   );
 }
@@ -184,8 +176,7 @@ function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Pro
   useEffect(() => setTexto(fala.text), [fala.text]);
   const indice = projeto.lines.indexOf(fala) + 1;
   const cor = corDoPersonagem(projeto, fala.character);
-  // fala com clipe: o áudio continua na camada; "desmarcar" só tira a marcação
-  const ligada = projeto.layers.some((l) => l.clips.some((k) => k.line === fala.id));
+
   const atualizar = (parcial: Partial<{ character: string; text: string }>) =>
     aoEditar({
       type: "update_line",
@@ -206,7 +197,7 @@ function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Pro
           </span>
         </div>
         <label className="campo">
-          <span className="campo__rotulo">Personagem (muda a camada F do áudio)</span>
+          <span className="campo__rotulo">Personagem (muda a faixa F)</span>
           <select className="selecao" value={fala.character} onChange={(e) => void atualizar({ character: e.target.value })}>
             {projeto.characters.map((c) => (
               <option key={c.id} value={c.id}>
@@ -238,7 +229,7 @@ function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Pro
               if (await aoEditar({ type: "delete_line", line: fala.id })) aoSelecionar(null);
             }}
           >
-            {ligada ? "Desmarcar fala" : "Excluir fala"}
+            Excluir fala
           </button>
         </div>
       </div>
@@ -360,110 +351,5 @@ function Efeito({ tipo, cadeia, aoMudar }: { tipo: TipoEfeito; cadeia: CadeiaEfe
         </div>
       )}
     </div>
-  );
-}
-
-/**
- * "Marcar fala" (RF-EDT-18): o trecho escolhido (arrastando numa camada) ou o clipe
- * selecionado vai para a camada F do personagem e vira a fala. Dá para criar o personagem
- * aqui mesmo.
- */
-function MarcarFala({ projeto, selecao, intervalo, aoEditar, aoEditarProjeto, aoLimparIntervalo, aoSelecionar }: Props & { projeto: Projeto }) {
-  const camadaId = intervalo?.camada ?? (selecao?.tipo === "clipe" ? selecao.camada : undefined);
-  const camada = camadaId ? projeto.layers.find((l) => l.id === camadaId) : undefined;
-  const clipe = selecao?.tipo === "clipe" ? camada?.clips.find((k) => k.id === selecao.clipe) : undefined;
-  const inicio = intervalo?.inicio ?? clipe?.start_ms;
-  const fim = intervalo?.fim ?? (clipe ? clipe.start_ms + clipe.duration_ms : undefined);
-  const personagemDaCamada = camada?.kind.type === "character" ? camada.kind.character : undefined;
-  const NOVO = "__novo__";
-  const [personagem, setPersonagem] = useState<string>(personagemDaCamada ?? projeto.characters[0]?.id ?? NOVO);
-  const [nomeNovo, setNomeNovo] = useState("");
-  const [texto, setTexto] = useState("");
-  useEffect(() => {
-    if (personagemDaCamada) setPersonagem(personagemDaCamada);
-    else if (personagem !== NOVO && !projeto.characters.some((c) => c.id === personagem))
-      setPersonagem(projeto.characters[0]?.id ?? NOVO);
-  }, [personagemDaCamada, projeto.characters, personagem]);
-
-  if (inicio === undefined || fim === undefined || !camada) return null;
-  const marcar = async () => {
-    let id = personagem;
-    if (personagem === NOVO) {
-      const nome = nomeNovo.trim();
-      if (!nome) return;
-      const antes = new Set(projeto.characters.map((c) => c.id));
-      const r = await aoEditarProjeto({ type: "add_character", name: nome });
-      const novo = r?.projeto.characters.find((c) => !antes.has(c.id));
-      if (!novo) return;
-      id = novo.id;
-      setNomeNovo("");
-      setPersonagem(novo.id);
-    }
-    const ok = await aoEditar({
-      type: "mark_line",
-      layer: camada.id,
-      character: id,
-      start_ms: Math.round(inicio),
-      end_ms: Math.round(fim),
-      text: texto.trim(),
-    });
-    if (ok) {
-      setTexto("");
-      aoLimparIntervalo();
-    }
-  };
-  return (
-    <>
-      <Rotulo>MARCAR FALA</Rotulo>
-      <div className="cartao-prop cartao-prop--plano">
-        <span className="texto-pequeno">
-          Trecho {mmss(inicio)} – {mmss(fim)} de {camada.name}. O áudio desse trecho vai para a camada do personagem e vira
-          a fala.
-        </span>
-        <label className="campo">
-          <span className="campo__rotulo">Personagem</span>
-          <select className="selecao" value={personagem} onChange={(e) => setPersonagem(e.target.value)}>
-            {projeto.characters.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-            <option value={NOVO}>+ Novo personagem…</option>
-          </select>
-        </label>
-        {personagem === NOVO && (
-          <label className="campo">
-            <span className="campo__rotulo">Nome do novo personagem</span>
-            <input className="entrada" value={nomeNovo} onChange={(e) => setNomeNovo(e.target.value)} placeholder="Ex.: Ogro" autoFocus />
-          </label>
-        )}
-        <label className="campo">
-          <span className="campo__rotulo">Texto da fala (opcional)</span>
-          <input className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="O que o personagem diz" />
-        </label>
-        <div className="linha-botoes">
-          <button
-            type="button"
-            className="botao botao--laranja botao--pequeno"
-            onClick={() => void marcar()}
-            disabled={personagem === NOVO && !nomeNovo.trim()}
-          >
-            Marcar fala
-          </button>
-          {intervalo && (
-            <button
-              type="button"
-              className="botao botao--contorno botao--pequeno"
-              onClick={() => {
-                aoLimparIntervalo();
-                aoSelecionar(null);
-              }}
-            >
-              Limpar trecho
-            </button>
-          )}
-        </div>
-      </div>
-    </>
   );
 }

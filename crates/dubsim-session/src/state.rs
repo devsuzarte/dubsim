@@ -29,6 +29,8 @@ pub(crate) struct SessionData {
     pub applied_events: u64,
     pub premiere_plays: u32,
     pub ready_for_results: BTreeSet<ParticipantId>,
+    pub scene_status: BTreeMap<ParticipantId, crate::SceneStatus>,
+    pub suggestions: Vec<crate::SceneSuggestion>,
 }
 
 fn inconsistent(event: &Event, reason: impl Into<String>) -> ReplicaError {
@@ -74,6 +76,8 @@ impl SessionData {
                     applied_events: 1,
                     premiere_plays: 0,
                     ready_for_results: BTreeSet::new(),
+                    scene_status: BTreeMap::new(),
+                    suggestions: Vec::new(),
                 })
             }
             _ => Err(ReplicaError::MissingSessionCreated {
@@ -124,6 +128,8 @@ impl SessionData {
                     id: participant.clone(),
                     name: name.clone(),
                 });
+                // sem entrada = tem a cena; quem entra pela rede informa logo em seguida
+                // (scene_status) se precisa baixar (RF-LAN-14)
             }
             Event::ParticipantLeft { participant, .. } => {
                 if !self.is_participant(participant) {
@@ -135,6 +141,8 @@ impl SessionData {
                 self.participants.retain(|p| &p.id != participant);
                 self.finished.remove(participant);
                 self.ready_for_results.remove(participant);
+                self.scene_status.remove(participant);
+                self.suggestions.retain(|s| &s.by != participant);
                 self.assignments.retain(|_, owner| owner != participant);
             }
             Event::StateChanged { from, to } => {
@@ -191,6 +199,55 @@ impl SessionData {
             Event::SessionConsolidated { report } => {
                 self.consolidation = Some(report.clone());
             }
+            Event::SceneStatusChanged {
+                participant,
+                status,
+            } => {
+                if !self.is_participant(participant) {
+                    return Err(inconsistent(
+                        event,
+                        format!("«{participant}» não está na sessão"),
+                    ));
+                }
+                self.scene_status.insert(participant.clone(), *status);
+            }
+            Event::SceneChanged { script, ready } => {
+                self.script = script.clone();
+                self.assignments.clear();
+                self.excluded.clear();
+                self.finished.clear();
+                self.takes.clear();
+                self.consolidation = None;
+                self.premiere_plays = 0;
+                self.ready_for_results.clear();
+                self.suggestions
+                    .retain(|s| s.scene != script.scene || s.version != script.version);
+                for p in &self.participants {
+                    let tem = p.id == self.host || ready.contains(&p.id);
+                    self.scene_status.insert(
+                        p.id.clone(),
+                        crate::SceneStatus {
+                            ready: tem,
+                            progress: if tem { 100 } else { 0 },
+                        },
+                    );
+                }
+            }
+            Event::RoundRestarted => {
+                self.finished.clear();
+                self.takes.clear();
+                self.consolidation = None;
+                self.premiere_plays = 0;
+                self.ready_for_results.clear();
+            }
+            Event::SceneSuggested { suggestion } => {
+                self.suggestions
+                    .retain(|s| !(s.scene == suggestion.scene && s.version == suggestion.version));
+                self.suggestions.push(suggestion.clone());
+                if self.suggestions.len() > 20 {
+                    self.suggestions.remove(0);
+                }
+            }
             Event::PremierePlayed { .. } => {
                 self.premiere_plays = self.premiere_plays.saturating_add(1);
             }
@@ -225,6 +282,9 @@ impl SessionData {
             applied_events: self.applied_events,
             premiere_plays: self.premiere_plays,
             ready_for_results: self.ready_for_results.clone(),
+            script: self.script.clone(),
+            scene_status: self.scene_status.clone(),
+            suggestions: self.suggestions.clone(),
         }
     }
 }

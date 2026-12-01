@@ -125,9 +125,10 @@ describe("Editor · falas e personagens", () => {
     const demo = await abrirDemo(nucleo);
     const aplicar = vi.spyOn(nucleo, "aplicarEdicao");
     montar({ nome: "editor" }, nucleo, demo);
-    // camadas F dos personagens em cima, A embaixo; sem faixa de takes
-    expect(await screen.findByRole("button", { name: /Selecionar camada F1, Capitã/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Selecionar camada A1, Áudio original/ })).toBeInTheDocument();
+    // A0 (original), F1/F2 (falas de cada personagem) e A1 (fundo); sem faixa de takes
+    expect(await screen.findByRole("button", { name: /Camada A0, Áudio original/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Falas F1, Capitã/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Camada A1, Fundo/ })).toBeInTheDocument();
     expect(screen.queryByText("Takes ativos")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Personagens" }));
     fireEvent.click(await screen.findByRole("button", { name: "Renomear Piloto" }));
@@ -137,7 +138,7 @@ describe("Editor · falas e personagens", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Excluir Copiloto" }));
     fireEvent.click(await screen.findByRole("button", { name: "Excluir" }));
     await waitFor(() => expect(aplicar).toHaveBeenCalledWith({ type: "delete_character", character: "piloto" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: /Selecionar camada F2/ })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Falas F2/ })).not.toBeInTheDocument());
   });
 
   it("rf_edt_19_adicionar_faixa_de_audio", async () => {
@@ -147,7 +148,43 @@ describe("Editor · falas e personagens", () => {
     montar({ nome: "editor" }, nucleo, demo);
     fireEvent.click(await screen.findByRole("button", { name: "Adicionar faixa de áudio" }));
     await waitFor(() => expect(importar).toHaveBeenCalledWith("/simulado/Músicas/instrumental.mp3"));
-    expect(await screen.findByRole("button", { name: /Selecionar camada A3, instrumental/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Camada A2, instrumental/ })).toBeInTheDocument();
+  });
+
+  it("ferramentas_agem_no_clique_sem_abrir_popup", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const demo = await abrirDemo(nucleo);
+    const aplicar = vi.spyOn(nucleo, "aplicarEdicao");
+    montar({ nome: "editor" }, nucleo, demo);
+    const fala1 = await screen.findByRole("button", { name: /^Fala 1, Capitã/ });
+    // Selecionar: clicar só seleciona, nenhum popup abre
+    fireEvent.click(fala1);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // Tesoura sobre a fala: divide a fala
+    fireEvent.click(screen.getByRole("button", { name: /^Cortar no clique/ }));
+    fireEvent.click(fala1);
+    await waitFor(() => expect(aplicar.mock.calls.some(([e]) => e.type === "split_line")).toBe(true));
+    // Editar: abre o popup da fala
+    fireEvent.click(screen.getByRole("button", { name: /^Editar o que clicar/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Fala 1, Capitã/ }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    // Lixeira: exclui a fala clicada
+    fireEvent.click(screen.getByRole("button", { name: /^Excluir o que clicar/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Fala 2, Capitã/ }));
+    await waitFor(() => expect(aplicar.mock.calls.some(([e]) => e.type === "delete_line")).toBe(true));
+  });
+
+  it("titulo_do_projeto_editavel", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const demo = await abrirDemo(nucleo);
+    const aplicar = vi.spyOn(nucleo, "aplicarEdicao");
+    montar({ nome: "editor" }, nucleo, demo);
+    fireEvent.click(await screen.findByRole("button", { name: /^Nome do projeto: demo-ponte/ }));
+    const campo = screen.getByLabelText("Nome do projeto");
+    fireEvent.change(campo, { target: { value: "Ponte final" } });
+    fireEvent.keyDown(campo, { key: "Enter" });
+    await waitFor(() => expect(aplicar).toHaveBeenCalledWith({ type: "rename_project", name: "Ponte final" }));
   });
 });
 
@@ -166,7 +203,114 @@ describe("Sala", () => {
   });
 });
 
+describe("Sala · cena da sala (RF-LAN-14..16)", () => {
+  it("rf_lan_14_convidado_baixa_a_cena_e_ve_o_status", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const baixar = vi.spyOn(nucleo, "baixarCena");
+    montar({ nome: "sala", aba: "entrar" }, nucleo);
+    fireEvent.change(await screen.findByPlaceholderText(/ABC234/), { target: { value: "ABC234" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Entrar$/ }));
+    // entrou: o elenco já aparece pelo roteiro, mas a cena ainda não está no PC
+    expect(await screen.findByText("Sem a cena")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Baixar a cena/ }));
+    expect(baixar).toHaveBeenCalled();
+    expect(await screen.findByText(/Baixando a cena… \d+%/)).toBeInTheDocument();
+    expect(await screen.findByText("Cena pronta neste PC", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getAllByText("Pronto").length).toBeGreaterThan(0);
+  });
+
+  it("rf_lan_16_anfitriao_troca_a_cena_sem_fechar_a_sala", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    await nucleo.importarPacote("/simulado/Downloads/cena-dos-amigos.dub"); // uma segunda cena
+    await abrirDemo(nucleo);
+    const trocar = vi.spyOn(nucleo, "trocarCena");
+    montar({ nome: "inicio" }, nucleo);
+    fireEvent.click(await screen.findByRole("button", { name: /Hospedar sala/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Trocar cena/ }));
+    const dialogo = await screen.findByRole("dialog", { name: "Trocar a cena da sala" });
+    const opcoes = Array.from(dialogo.querySelectorAll<HTMLButtonElement>(".opcao-grande:not(:disabled)"));
+    expect(opcoes.length).toBeGreaterThan(0);
+    fireEvent.click(opcoes[0]!);
+    await waitFor(() => expect(trocar).toHaveBeenCalled());
+    expect(await screen.findByText("CÓDIGO DA SALA")).toBeInTheDocument(); // a sala continua aberta
+  });
+});
+
+describe("Perfil", () => {
+  it("perfil_sem_nivel_e_com_nome_editavel", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const renomear = vi.spyOn(nucleo, "renomearPerfil");
+    montar(undefined, nucleo);
+    const chip = await screen.findByRole("button", { name: /^Perfil: Dublador/ });
+    expect(screen.queryByText(/Nível/)).not.toBeInTheDocument();
+    fireEvent.click(chip);
+    const nome = await screen.findByRole("textbox", { name: "Nome" });
+    fireEvent.change(nome, { target: { value: "Benjamin" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(renomear).toHaveBeenCalledWith("Benjamin"));
+    expect(await screen.findByRole("button", { name: /^Perfil: Benjamin/ })).toBeInTheDocument();
+  });
+});
+
 describe("Resultado", () => {
+  it("rf_lan_16_voltar_ao_lobby_e_sair_da_sala", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    await abrirDemo(nucleo);
+    vi.spyOn(nucleo, "resultadoCena").mockResolvedValue({
+      nota: 70,
+      classificacao: "B",
+      componentes: { sync: 70, coverage: 70, technical: 70 },
+      falas: [],
+      xp_ganho: 0,
+      desafios: [],
+      regras_versao: 1,
+    });
+    const comando = vi.spyOn(nucleo, "comandoSessao");
+    const sair = vi.spyOn(nucleo, "sairSala");
+    montar({ nome: "inicio" }, nucleo);
+    // sala hospedada → pega um personagem → dubla → estreia → nota
+    fireEvent.click(await screen.findByRole("button", { name: /Hospedar sala/ }));
+    fireEvent.click((await screen.findAllByRole("button", { name: /^Pegar$/ }))[0]!);
+    const comecar = await screen.findByRole("button", { name: "Começar a dublagem" });
+    await waitFor(() => expect(comecar).toBeEnabled());
+    fireEvent.click(comecar);
+    fireEvent.click(await screen.findByRole("button", { name: /Concluir/ }));
+    await act(async () => {
+      await nucleo.pausar();
+    });
+    const ver = await screen.findByRole("button", { name: "Ver resultado" });
+    await waitFor(() => expect(ver).toBeEnabled());
+    fireEvent.click(ver);
+    expect(await screen.findByLabelText("Classificação B")).toBeInTheDocument();
+    // multijogador: sem "Dublar de novo" e sem XP
+    expect(screen.queryByRole("button", { name: "Dublar de novo" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/XP/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Voltar ao lobby" }));
+    await waitFor(() => expect(comando.mock.calls.some(([, c]) => c.type === "new_round")).toBe(true));
+    expect(await screen.findByText("CÓDIGO DA SALA")).toBeInTheDocument(); // de volta à sala, mesma sala
+    fireEvent.click(screen.getByRole("button", { name: "Sair da sala" }));
+    await waitFor(() => expect(sair).toHaveBeenCalled());
+    expect(await screen.findByText("Sua biblioteca")).toBeInTheDocument();
+  });
+
+  it("rf_exp_09_fala_por_fala_sem_refazer", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const demo = await abrirDemo(nucleo);
+    await nucleo.iniciarSessao("sozinho", [{ id: "j1", nome: "Jogador 1" }]);
+    vi.spyOn(nucleo, "resultadoCena").mockResolvedValue({
+      nota: 60,
+      classificacao: "C",
+      componentes: { sync: 60, coverage: 60, technical: 60 },
+      falas: [{ fala: demo.projeto.lines[0]!.id, personagem: demo.projeto.characters[0]!.id, participante: "j1", take: null, nota: null }],
+      xp_ganho: 0,
+      desafios: [],
+      regras_versao: 1,
+    });
+    montar({ nome: "resultado" }, nucleo, demo);
+    expect(await screen.findByText("FALA POR FALA")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /refazer|regravar/i })).not.toBeInTheDocument();
+  });
+
   it("rf_prj_06_salvar_video_usa_o_destino_escolhido", async () => {
     const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
     const demo = await abrirDemo(nucleo);

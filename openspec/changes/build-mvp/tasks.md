@@ -68,3 +68,14 @@
 - [x] 10.5 Faixa de áudio extra (instrumental); verificar com `rf_edt_19_*` (RF-EDT-19)
 - [x] 10.6 Personagens: renomear e excluir; editor sem takes; verificar com Vitest (RF-EDT-20, RF-EDT-01)
 - [x] 10.7 Biblioteca: botão direito (editar, renomear, remover); "Importar vídeo" e "Criar novo vídeo"; "Hospedar sala" e "Entrar em sala"; verificar com Vitest (RF-PRJ-12, RF-PRJ-13)
+
+## 11. Rodada de 01/12/2026: falas como marcações, cena sob demanda e perfil
+
+- [x] 11.1 Ordem V1 → A0 → F → A1+; F só marcações; guia = só A0; final sem A0; verificar com `tests/mixagem.rs` (RF-EDT-01, RF-EDT-12, RF-DUB-04)
+- [x] 11.2 Ferramentas por clique (tesoura divide clipe ou fala, lixeira exclui), sem popup no clique, popups acima dos clipes; verificar com `tesoura_divide_a_fala_em_duas` e Vitest (RF-EDT-16)
+- [x] 11.3 Fala por dois cliques, pontos arrastáveis, Enter confirma com qualquer personagem; verificar com Vitest (RF-EDT-14, RF-EDT-18)
+- [x] 11.4 Importar áudio registra a fonte no carregador (erro "audio-2 não está no projeto"); mídia com "Nova camada" e "Excluir mídia"; nome do projeto editável; verificar com `midia_nova_camada_e_excluir_fonte` e Vitest (RF-EDT-19, RF-EDT-21, RF-EDT-22)
+- [x] 11.5 Cena sob demanda na sala com status por pessoa e código+versão por cena; verificar com `tests/estados.rs`, o teste LAN do `src-tauri` e Vitest (RF-LAN-14, RF-SES-14)
+- [x] 11.6 Indicar cena e trocar de cena sem fechar a sala; "Voltar ao lobby" e "Sair da sala"; verificar com `tests/estados.rs` e Vitest (RF-LAN-15, RF-LAN-16, RF-EXP-09)
+- [x] 11.7 Perfil com nome genérico, nome e foto/GIF (até 4 MB) editáveis, sem nível/XP; verificar com `perfil_nome_generico_renomear_e_foto` e Vitest (RF-SCO-06)
+- [ ] 11.8 (Windows, 2 PCs) baixar a cena, trocar de cena e voltar ao lobby na rede; verificar a olho

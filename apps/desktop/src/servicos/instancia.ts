@@ -21,7 +21,7 @@ function caminhoUnico(r: string | string[] | null): string | null {
 }
 
 /** Diálogos do sistema via @tauri-apps/plugin-dialog. */
-const dialogosTauri: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | "escolherArquivoAudio" | "escolherPastaProjeto" | "escolherDestino"> = {
+const dialogosTauri: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | "escolherArquivoAudio" | "escolherImagem" | "escolherPastaProjeto" | "escolherDestino"> = {
   async escolherArquivoMp4() {
     const r = await open({
       title: "Escolha o vídeo MP4",
@@ -48,6 +48,15 @@ const dialogosTauri: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | 
       filters: [
         { name: "Áudio", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "wma", "mp4", "mkv", "webm"] },
       ],
+    });
+    return caminhoUnico(r);
+  },
+  async escolherImagem() {
+    const r = await open({
+      title: "Escolha a foto do perfil (até 4 MB)",
+      multiple: false,
+      directory: false,
+      filters: [{ name: "Imagem ou GIF", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
     });
     return caminhoUnico(r);
   },

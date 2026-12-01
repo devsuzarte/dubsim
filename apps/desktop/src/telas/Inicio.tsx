@@ -3,22 +3,29 @@
 // - "Criar novo vídeo": a partir de um MP4 ou de um .dub, abre direto no editor;
 // - botão direito numa cena (ou o botão ⋯): editar, renomear ou remover;
 // - "Dublar sozinho" e, sob "Multijogador", "Hospedar sala" e "Entrar em sala".
+// Revisão de 01/12/2026: sem nível/XP; o chip do perfil abre "Seu perfil" (nome e foto/GIF até 4 MB).
 // Núcleo: biblioteca, abrirProjeto, importarMp4, importarPacote, renomearCena,
 // removerDaBiblioteca, iniciarSessao.
-import { useEffect, useRef, useState, type MouseEvent as ME } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type MouseEvent as ME } from "react";
 import { useAcao, useApp } from "../estado/contexto";
 import { jogadoresDoModo, prepararSozinho } from "../estado/sessao";
 import { useEntradaEscalonada, useTituloRevelado } from "../animacao/ganchos";
 import { Aviso } from "../componentes/Basicos";
+import { Avatar } from "../componentes/Avatar";
 import { Icone } from "../componentes/Icone";
 import { Modal } from "../componentes/Modal";
 import type { ProjetoAberto, ProjetoResumo } from "../tipos/projeto";
 import { COR, corDaClassificacao } from "../util/cores";
-import { mmss, sigla } from "../util/formato";
+import { mmss } from "../util/formato";
+
+const MAX_FOTO = 4 * 1024 * 1024;
 
 export function Inicio() {
   const app = useApp();
-  const { nucleo, perfil, navegar, definirProjeto, definirSessao, definirModo } = app;
+  const { nucleo, perfil, navegar, definirProjeto, definirSessao, definirModo, recarregarPerfil } = app;
+  const [editarPerfil, setEditarPerfil] = useState<string | null>(null);
+  const seletorFoto = useRef<HTMLInputElement | null>(null);
+  const fecharPerfil = useCallback(() => setEditarPerfil(null), []);
   const [biblioteca, setBiblioteca] = useState<ProjetoResumo[] | null>(null);
   const [escolhida, setEscolhida] = useState<string | null>(null);
   const { rodar, erro, setErro, ocupado } = useAcao();
@@ -166,10 +173,44 @@ export function Inicio() {
     if (await abrir(pasta)) navegar({ nome: "editor" });
   }
 
-  const progresso =
-    perfil && perfil.xp_proximo_nivel > perfil.xp_nivel_atual
-      ? Math.max(0, Math.min(1, (perfil.xp - perfil.xp_nivel_atual) / (perfil.xp_proximo_nivel - perfil.xp_nivel_atual)))
-      : 0;
+  async function salvarNome() {
+    if (editarPerfil === null) return;
+    const ok = await rodar(() => nucleo.renomearPerfil(editarPerfil));
+    if (!ok) return;
+    await recarregarPerfil();
+    setEditarPerfil(null);
+  }
+
+  async function trocarFoto() {
+    const caminho = await rodar(() => nucleo.escolherImagem());
+    if (caminho === undefined) return;
+    if (caminho === null) {
+      // sem diálogo do sistema (modo de demonstração no navegador)
+      if (!app.simulado) return;
+      seletorFoto.current?.click();
+      return;
+    }
+    if (await rodar(() => nucleo.definirFotoPerfil(caminho))) await recarregarPerfil();
+  }
+
+  function fotoDoNavegador(e: ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    if (f.size > MAX_FOTO) {
+      setErro(`A imagem tem ${(f.size / 1_048_576).toFixed(1)} MB; o limite é 4 MB.`);
+      return;
+    }
+    const leitor = new FileReader();
+    leitor.onload = () => {
+      void rodar(() => nucleo.definirFotoPerfil(String(leitor.result))).then((p) => p && recarregarPerfil());
+    };
+    leitor.readAsDataURL(f);
+  }
+
+  async function tirarFoto() {
+    if (await rodar(() => nucleo.definirFotoPerfil(null))) await recarregarPerfil();
+  }
   const cena = biblioteca?.find((b) => b.pasta === escolhida) ?? null;
   const prontaParaDublar = !!cena && cena.falas > 0;
 
@@ -182,19 +223,18 @@ export function Inicio() {
           </span>
           <span className="marca__nome">Simulador de Dublagem</span>
         </div>
-        <div className="perfil" aria-label="Perfil">
-          <div className="perfil__avatar" aria-hidden="true">
-            {sigla(perfil?.nome ?? "Jogador 1")}
-          </div>
-          <div className="perfil__dados">
-            <span className="perfil__texto">
-              {perfil ? `${perfil.nome} · Nível ${perfil.nivel}` : "Carregando perfil…"}
-            </span>
-            <div className="barra barra--fina" aria-hidden="true">
-              <div className="barra__preenchida barra__preenchida--ciano" style={{ width: `${progresso * 100}%` }} />
-            </div>
-          </div>
-        </div>
+        <button
+          type="button"
+          className="perfil perfil--botao"
+          aria-label={perfil ? `Perfil: ${perfil.nome} (clique para mudar nome e foto)` : "Perfil"}
+          title="Mudar nome e foto"
+          onClick={() => perfil && setEditarPerfil(perfil.nome)}
+          disabled={!perfil}
+        >
+          <Avatar nome={perfil?.nome ?? "?"} foto={perfil?.avatar} />
+          <span className="perfil__texto perfil__nome">{perfil ? perfil.nome : "Carregando perfil…"}</span>
+          <Icone nome="editar" tamanho={14} />
+        </button>
       </header>
 
       <main className="inicio">
@@ -275,6 +315,7 @@ export function Inicio() {
             </ul>
           </section>
 
+          <div className="biblioteca__coluna">
           <aside className="biblioteca__acao js-entrada" aria-label="Cena escolhida">
             {cena ? (
               <>
@@ -299,7 +340,6 @@ export function Inicio() {
                     <span className="modo__texto">Você grava todas as falas, no seu ritmo.</span>
                   </span>
                 </button>
-                <p className="texto-suave texto-mini">Botão direito na cena para editar, renomear ou remover.</p>
               </>
             ) : (
               <p className="texto-suave">Escolha uma cena na biblioteca.</p>
@@ -330,8 +370,51 @@ export function Inicio() {
               </div>
             </div>
           </aside>
+          {cena && <p className="texto-suave texto-mini biblioteca__dica">Botão direito na cena para editar, renomear ou remover.</p>}
+          </div>
         </div>
       </main>
+
+      <Modal titulo="Seu perfil" aberto={editarPerfil !== null} aoFechar={fecharPerfil} largura="estreita">
+        {perfil && editarPerfil !== null && (
+          <div className="perfil-edicao">
+            <div className="perfil-edicao__foto">
+              <Avatar nome={editarPerfil || perfil.nome} foto={perfil.avatar} className="perfil__avatar perfil__avatar--grande" />
+              <div className="perfil-edicao__botoes">
+                <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => void trocarFoto()} disabled={ocupado}>
+                  {perfil.avatar ? "Trocar foto" : "Escolher foto"}
+                </button>
+                {perfil.avatar && (
+                  <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => void tirarFoto()} disabled={ocupado}>
+                    Tirar foto
+                  </button>
+                )}
+                <span className="texto-suave texto-mini">Imagem ou GIF, até 4 MB.</span>
+              </div>
+              <input ref={seletorFoto} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={fotoDoNavegador} />
+            </div>
+            <label className="campo">
+              <span className="campo__rotulo">Nome</span>
+              <input
+                className="entrada"
+                value={editarPerfil}
+                maxLength={40}
+                onChange={(e) => setEditarPerfil(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && void salvarNome()}
+              />
+            </label>
+            <span className="texto-suave texto-mini">É o nome que os amigos veem na sala.</span>
+            <div className="linha-botoes">
+              <button type="button" className="botao botao--fantasma" onClick={fecharPerfil}>
+                Cancelar
+              </button>
+              <button type="button" className="botao botao--laranja" onClick={() => void salvarNome()} disabled={ocupado || !editarPerfil.trim()}>
+                Salvar
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {menu && (
         <div

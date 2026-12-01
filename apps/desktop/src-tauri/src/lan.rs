@@ -53,7 +53,23 @@ enum MensagemHost {
         command_seq: u64,
         rejection: Rejection,
     },
+    /// O anfitrião quer a cena que este participante indicou (RF-LAN-15).
+    PedirIndicada {
+        cena: String,
+        versao: String,
+    },
 }
+
+/// Mensagens do participante que não são comandos da sessão (desde 01/12/2026).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
+enum MensagemCliente {
+    /// "Baixar a cena": o anfitrião manda o pacote da cena da sala.
+    PedirCena,
+}
+
+/// Pacote de uma cena indicada, enviado ao anfitrião.
+const ARQUIVO_INDICADA: &str = "indicada.dub";
 
 /// Id do arquivo do pacote da cena enviado a cada participante.
 const ARQUIVO_CENA: &str = "cena.dub";
@@ -94,8 +110,13 @@ pub struct HostLan {
     sessao: Mutex<HostSession>,
     rede: Mutex<LanTransport>,
     enviados: Mutex<BTreeMap<PeerId, u64>>,
-    com_pacote: Mutex<BTreeSet<PeerId>>,
+    /// Pacote da cena atual e a revisão para a qual ele foi gerado.
     pacote: PathBuf,
+    pacote_versao: Mutex<String>,
+    /// Jogadores no PC do anfitrião (já têm a cena).
+    locais: Mutex<BTreeSet<ParticipantId>>,
+    /// Indicação pedida a um participante: (cena, versão).
+    indicada_pedida: Mutex<Option<(String, String)>>,
     /// Estreia: pacote final enviado, quem ainda não confirmou e quando foi enviado.
     final_enviado: AtomicBool,
     final_pendentes: Mutex<BTreeSet<PeerId>>,
@@ -132,6 +153,7 @@ impl HostLan {
         let anuncio = discovery::announce(&codigo, porta).ok();
         let resposta = discovery::respond(&codigo, porta).ok();
         let ips = ips_locais();
+        let versao = script.version.clone();
         let (mut sessao, _) = HostSession::new(
             id,
             script,
@@ -145,8 +167,10 @@ impl HostLan {
             sessao: Mutex::new(sessao),
             rede: Mutex::new(rede),
             enviados: Mutex::new(BTreeMap::new()),
-            com_pacote: Mutex::new(BTreeSet::new()),
             pacote,
+            pacote_versao: Mutex::new(versao),
+            locais: Mutex::new(BTreeSet::new()),
+            indicada_pedida: Mutex::new(None),
             final_enviado: AtomicBool::new(false),
             final_pendentes: Mutex::new(BTreeSet::new()),
             final_desde: Mutex::new(None),
@@ -190,9 +214,78 @@ impl HostLan {
     }
 
     pub fn comando_local(&self, de: &ParticipantId, cmd: Command) -> Resultado<()> {
+        let entrou = matches!(cmd, Command::Join { .. });
+        let nova_rodada = matches!(cmd, Command::NewRound);
+        if nova_rodada {
+            // a próxima rodada começa do zero também no anfitrião (RF-DUB-12)
+            if let Some(app) = self.app.upgrade() {
+                app.nova_rodada()?;
+            }
+        }
         comando_no_host(&mut trava(&self.sessao), de, cmd)?;
+        if entrou {
+            trava(&self.locais).insert(de.clone());
+        }
         self.descarregar();
         Ok(())
+    }
+
+    /// RF-LAN-16: o anfitrião troca a cena da sala (sem fechar a sala).
+    pub fn trocar_cena(&self, pasta: &std::path::Path) -> Resultado<SessionView> {
+        let app = self.app.upgrade().ok_or("App encerrado.")?;
+        app.nova_rodada().ok();
+        let aberto = app.abrir_cena_para_rodada(pasta, false)?;
+        if let Err(erros) = aberto.projeto.validate() {
+            let lista: Vec<String> = erros.iter().map(|e| e.to_string()).collect();
+            return Err(format!(
+                "Essa cena ainda não pode ser jogada: {}",
+                lista.join("; ")
+            ));
+        }
+        let script = aberto.projeto.to_script();
+        dubsim_project::exportar_pacote(pasta, &aberto.projeto, &self.pacote, false)
+            .map_err(|e| format!("Não foi possível preparar a cena para a sala: {e}"))?;
+        *trava(&self.pacote_versao) = script.version.clone();
+        let mut prontos: Vec<ParticipantId> = trava(&self.locais).iter().cloned().collect();
+        prontos.push(self.id_host());
+        let id = self.id_host();
+        comando_no_host(
+            &mut trava(&self.sessao),
+            &id,
+            Command::ChangeScene {
+                script,
+                ready: prontos,
+            },
+        )?;
+        self.descarregar();
+        Ok(self.view())
+    }
+
+    /// RF-LAN-15: usar uma cena indicada. Se ela já está na biblioteca (mesmo código e
+    /// revisão), troca na hora; senão pede o pacote a quem indicou.
+    pub fn usar_indicada(&self, cena: &str, versao: &str) -> Resultado<SessionView> {
+        let app = self.app.upgrade().ok_or("App encerrado.")?;
+        if let Some(pasta) = app.procurar_cena(cena, versao) {
+            return self.trocar_cena(&pasta);
+        }
+        let v = self.view();
+        let quem = v
+            .suggestions
+            .iter()
+            .find(|s| s.scene.as_str() == cena && s.version == versao)
+            .map(|s| s.by.clone())
+            .ok_or("Essa indicação não está mais na sala.")?;
+        *trava(&self.indicada_pedida) = Some((cena.to_string(), versao.to_string()));
+        trava(&self.rede)
+            .send(
+                &PeerId::new(quem.as_str()),
+                para_bytes(&MensagemHost::PedirIndicada {
+                    cena: cena.to_string(),
+                    versao: versao.to_string(),
+                }),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(v)
     }
 
     fn bombear(self: Arc<Self>) {
@@ -207,6 +300,14 @@ impl HostLan {
                             .send(&peer, para_bytes(&MensagemHost::Ola { session_id: sid }));
                     }
                     TransportEvent::Message { from, bytes } => self.ao_comando(&from, &bytes),
+                    TransportEvent::FileReceived {
+                        from,
+                        file_id,
+                        bytes,
+                        ..
+                    } if file_id.as_str() == ARQUIVO_INDICADA => {
+                        self.ao_indicada(&from, &file_id, &bytes)
+                    }
                     TransportEvent::FileReceived {
                         from,
                         file_id,
@@ -238,6 +339,10 @@ impl HostLan {
         let Ok(texto) = std::str::from_utf8(bytes) else {
             return;
         };
+        if let Ok(MensagemCliente::PedirCena) = serde_json::from_str::<MensagemCliente>(texto) {
+            self.enviar_pacote(de);
+            return;
+        }
         let participante = ParticipantId::new(de.as_str());
         let resposta = match CommandEnvelope::from_json(texto) {
             Ok(env) => {
@@ -263,11 +368,9 @@ impl HostLan {
                 };
                 trava(&self.enviados).entry(de.clone()).or_insert(0);
                 if r.is_ok() && entrou {
-                    // primeiro a sala (eventos, pequenos), depois a cena (pacote grande):
-                    // o transporte entrega em ordem, e o vídeo da cena levaria muitos
-                    // segundos na frente da resposta ao "entrar" (bug de 30/11/2026)
+                    // a sala vai na hora; a cena só quando o participante pedir
+                    // ("Baixar a cena", RF-LAN-14)
                     self.descarregar();
-                    self.enviar_pacote(de);
                 }
                 r.err().map(|rej| (seq, rej))
             }
@@ -291,11 +394,27 @@ impl HostLan {
     }
 
     fn enviar_pacote(&self, para: &PeerId) {
-        if !trava(&self.com_pacote).insert(para.clone()) {
-            return;
-        }
         if let Ok(bytes) = fs::read(&self.pacote) {
             let _ = trava(&self.rede).send_file(para, FileId::new(ARQUIVO_CENA), bytes);
+        }
+    }
+
+    /// Chegou a cena indicada: entra na biblioteca do anfitrião e vira a cena da sala.
+    fn ao_indicada(&self, de: &PeerId, arquivo: &FileId, bytes: &[u8]) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let Ok(pasta) = app.importar_bytes_na_biblioteca(bytes) else {
+            return;
+        };
+        let _ = trava(&self.rede).acknowledge_file(de, arquivo);
+        if trava(&self.indicada_pedida).take().is_some() {
+            if let Err(e) = self.trocar_cena(&pasta) {
+                eprintln!("[lan] cena indicada não pôde ser usada: {e}");
+            }
+            if let Some(v) = Some(self.view()) {
+                app.emitir(evento::SESSAO, &v);
+            }
         }
     }
 
@@ -341,6 +460,16 @@ impl HostLan {
     fn cuidar_da_estreia(&self) {
         let estado = self.view().state;
         if estado != dubsim_session::SessionState::Review {
+            if matches!(
+                estado,
+                dubsim_session::SessionState::CharacterSelection
+                    | dubsim_session::SessionState::Recording
+            ) {
+                // próxima rodada: a estreia volta a ser preparada
+                self.final_enviado.store(false, Ordering::SeqCst);
+                self.estreia_tocada.store(false, Ordering::SeqCst);
+                trava(&self.final_pendentes).clear();
+            }
             return;
         }
         if !self.final_enviado.swap(true, Ordering::SeqCst) {
@@ -431,6 +560,11 @@ pub struct ClienteLan {
     pasta: PathBuf,
     parar: AtomicBool,
     info: InfoSalaLan,
+    /// Cena da sala já preparada aqui: (código, revisão, rodada).
+    cena_preparada: Mutex<Option<(String, String, u64)>>,
+    /// Último progresso informado ao anfitrião (para não mandar a cada bloco).
+    progresso_informado: Mutex<u8>,
+    ultimo_estado: Mutex<Option<dubsim_session::SessionState>>,
 }
 
 fn resolver_alvo(alvo: &str) -> Resultado<SocketAddr> {
@@ -485,6 +619,9 @@ impl ClienteLan {
                 enderecos: vec![endereco.ip().to_string()],
                 porta: endereco.port(),
             },
+            cena_preparada: Mutex::new(None),
+            progresso_informado: Mutex::new(0),
+            ultimo_estado: Mutex::new(None),
         });
         let c = cliente.clone();
         thread::spawn(move || c.bombear());
@@ -555,13 +692,33 @@ impl ClienteLan {
                     TransportEvent::Message { from, bytes } => {
                         mudou |= self.ao_mensagem(&from, &bytes);
                     }
+                    TransportEvent::FileProgress {
+                        file_id,
+                        received,
+                        total,
+                        ..
+                    } if file_id.as_str() == ARQUIVO_CENA => {
+                        let pct = (received * 100 / total.max(1)).min(99) as u8;
+                        let mut ultimo = trava(&self.progresso_informado);
+                        if pct >= ultimo.saturating_add(5) || (pct > 0 && *ultimo == 0) {
+                            *ultimo = pct;
+                            drop(ultimo);
+                            let _ = self.enviar(Command::SceneStatus {
+                                ready: false,
+                                progress: pct,
+                            });
+                        }
+                    }
                     TransportEvent::FileReceived {
                         from,
                         file_id,
                         bytes,
                         ..
-                    } if file_id.as_str() == ARQUIVO_CENA && self.abrir_cena(&bytes).is_ok() => {
-                        let _ = trava(&self.rede).acknowledge_file(&from, &file_id);
+                    } if file_id.as_str() == ARQUIVO_CENA => {
+                        if self.guardar_cena(&bytes).is_ok() {
+                            let _ = trava(&self.rede).acknowledge_file(&from, &file_id);
+                            mudou = true;
+                        }
                     }
                     TransportEvent::FileReceived {
                         from,
@@ -577,6 +734,9 @@ impl ClienteLan {
                 }
             }
             if mudou {
+                if let Some(v) = self.view() {
+                    self.preparar_cena(&v);
+                }
                 if let (Some(app), Some(v)) = (self.app.upgrade(), self.view()) {
                     app.emitir(evento::SESSAO, &v);
                 }
@@ -619,12 +779,119 @@ impl ClienteLan {
                 eprintln!("[lan] comando recusado: {}", rejection.message);
                 false
             }
+            MensagemHost::PedirIndicada { cena, versao } => {
+                let enviar = self
+                    .app
+                    .upgrade()
+                    .and_then(|app| app.procurar_cena(&cena, &versao).map(|p| (app, p)))
+                    .and_then(|(app, p)| app.pacote_da_biblioteca(&p).ok());
+                if let Some(bytes) = enviar {
+                    let _ = trava(&self.rede).send_file(de, FileId::new(ARQUIVO_INDICADA), bytes);
+                }
+                false
+            }
         }
     }
 
-    /// Guarda o pacote recebido, importa numa pasta própria e abre a cena (somente leitura).
-    fn abrir_cena(&self, bytes: &[u8]) -> Resultado<()> {
-        self.abrir_pacote(bytes, ARQUIVO_CENA, "cena")
+    /// "Baixar a cena" (RF-LAN-14): pede o pacote ao anfitrião.
+    pub fn baixar_cena(&self) -> Resultado<()> {
+        let host = trava(&self.anfitriao)
+            .clone()
+            .ok_or("Sem conexão com o anfitrião.")?;
+        *trava(&self.progresso_informado) = 0;
+        let _ = self.enviar(Command::SceneStatus {
+            ready: false,
+            progress: 1,
+        });
+        trava(&self.rede)
+            .send(
+                &host,
+                serde_json::to_vec(&MensagemCliente::PedirCena).expect("mensagem serializável"),
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    /// "Indicar cena" (RF-LAN-15): manda os dados de uma cena da biblioteca deste PC.
+    pub fn indicar_cena(&self, pasta: &std::path::Path) -> Resultado<()> {
+        let p = dubsim_project::load(pasta).map_err(|e| e.to_string())?;
+        if let Err(erros) = p.validate() {
+            let lista: Vec<String> = erros.iter().map(|e| e.to_string()).collect();
+            return Err(format!(
+                "Essa cena ainda não pode ser jogada: {}",
+                lista.join("; ")
+            ));
+        }
+        self.enviar(Command::SuggestScene {
+            scene: dubsim_domain::SceneId::new(p.id.as_str()),
+            version: p.revision(),
+            name: p.name.clone(),
+            duration_ms: p.duration_ms,
+            characters: p.characters.len() as u32,
+            lines: p.lines.len() as u32,
+        })
+    }
+
+    /// Cena recebida: fica na biblioteca deste PC e abre para a rodada.
+    fn guardar_cena(&self, bytes: &[u8]) -> Resultado<()> {
+        let app = self.app.upgrade().ok_or("App encerrado.")?;
+        let pasta = app.importar_bytes_na_biblioteca(bytes)?;
+        app.abrir_cena_para_rodada(&pasta, true)?;
+        *trava(&self.cena_preparada) = None; // preparar_cena confere e avisa o anfitrião
+        Ok(())
+    }
+
+    /// A cada mudança na sala: se a cena (ou a rodada) mudou, abre a cópia da
+    /// biblioteca e avisa o anfitrião que tem a cena; se não tem, avisa que falta baixar.
+    fn preparar_cena(&self, v: &SessionView) {
+        use dubsim_session::SessionState as S;
+        let anterior = trava(&self.ultimo_estado).replace(v.state);
+        if matches!(anterior, Some(S::Review | S::Results)) && v.state == S::CharacterSelection {
+            // próxima rodada: a cópia da cena volta a ser aberta sem os takes
+            *trava(&self.cena_preparada) = None;
+        }
+        if !matches!(v.state, S::Lobby | S::CharacterSelection) {
+            return;
+        }
+        // rodada = quantos eventos de "voltar à escolha" já houve; basta o estado + cena
+        let rodada = v.applied_events;
+        let chave = (
+            v.script.scene.as_str().to_string(),
+            v.script.version.clone(),
+        );
+        {
+            let g = trava(&self.cena_preparada);
+            if let Some((c, ver, _)) = g.as_ref() {
+                if (c, ver) == (&chave.0, &chave.1) {
+                    return;
+                }
+            }
+        }
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        match app.procurar_cena(&chave.0, &chave.1) {
+            Some(pasta) => {
+                if app.abrir_cena_para_rodada(&pasta, true).is_ok() {
+                    *trava(&self.cena_preparada) = Some((chave.0, chave.1, rodada));
+                    let _ = self.enviar(Command::SceneStatus {
+                        ready: true,
+                        progress: 100,
+                    });
+                }
+            }
+            None => {
+                let ja_baixando = v
+                    .scene_status
+                    .get(&self.id)
+                    .is_some_and(|s| !s.ready && s.progress > 0);
+                if !ja_baixando && v.scene_status.get(&self.id).is_none_or(|s| s.ready) {
+                    let _ = self.enviar(Command::SceneStatus {
+                        ready: false,
+                        progress: 0,
+                    });
+                }
+            }
+        }
     }
 
     /// Guarda `bytes` como `arquivo`, importa em `pasta` e abre como cópia da sala.

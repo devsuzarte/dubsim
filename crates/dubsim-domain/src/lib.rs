@@ -68,7 +68,11 @@ pub struct Line {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Script {
     pub scene: SceneId,
+    /// Revisão do conteúdo da cena (mesmo `scene` depois de editada muda só isto).
     pub version: String,
+    /// Nome da cena, para mostrar na sala antes de ter a cena baixada.
+    #[serde(default)]
+    pub name: String,
     pub duration_ms: Ms,
     pub characters: Vec<Character>,
     pub lines: Vec<Line>,
@@ -106,6 +110,7 @@ impl Script {
         Script {
             scene: SceneId::new("demo-ponte"),
             version: "1".into(),
+            name: String::new(),
             duration_ms: 30_000,
             characters: vec![c("capita", "Capitã"), c("piloto", "Piloto")],
             lines: vec![

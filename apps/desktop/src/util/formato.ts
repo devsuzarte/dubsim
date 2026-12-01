@@ -81,5 +81,6 @@ export function sigla(nome: string): string {
   if (partes.length === 0) return "?";
   if (partes.length === 1) return partes[0]!.slice(0, 2).toUpperCase();
   const [a, b] = [partes[0]!, partes[partes.length - 1]!];
-  return (a[0]! + (/^\d+$/.test(b) ? b : b[0]!)).toUpperCase();
+  // número no fim: "Jogador 1" -> "J1", "Dublador 0427" -> "D27"
+  return (a[0]! + (/^\d+$/.test(b) ? b.slice(-2) : b[0]!)).toUpperCase();
 }

@@ -24,6 +24,11 @@ pub struct ProjetoResumo {
     pub falas: usize,
     pub classificacao: Option<String>,
     pub atualizado_em_ms: u64,
+    /// Código da cena (fica o mesmo depois de editada) e revisão do conteúdo (RF-LAN-14).
+    #[serde(default)]
+    pub cena_id: String,
+    #[serde(default)]
+    pub versao: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

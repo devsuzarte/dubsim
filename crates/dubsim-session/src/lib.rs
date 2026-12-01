@@ -26,7 +26,7 @@ mod state;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dubsim_domain::{CharacterId, ParticipantId, SceneId, Script, SessionId};
+use dubsim_domain::{CharacterId, Ms, ParticipantId, SceneId, Script, SessionId};
 use serde::{Deserialize, Serialize};
 
 pub use command::Command;
@@ -123,6 +123,35 @@ pub struct SessionView {
     /// Participantes que pediram para ver a nota (revisão).
     #[serde(default)]
     pub ready_for_results: BTreeSet<ParticipantId>,
+    /// Roteiro da cena da sala (personagens e falas), para escolher personagem antes
+    /// de ter a cena baixada.
+    pub script: Script,
+    /// Quem já tem a cena (e quem está baixando). Sem entrada = tem a cena.
+    #[serde(default)]
+    pub scene_status: BTreeMap<ParticipantId, SceneStatus>,
+    /// Cenas indicadas pelos participantes para o host escolher.
+    #[serde(default)]
+    pub suggestions: Vec<SceneSuggestion>,
+}
+
+/// CONTRATO: situação da cena da sala num participante.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SceneStatus {
+    pub ready: bool,
+    /// 0 a 100 enquanto baixa.
+    pub progress: u8,
+}
+
+/// CONTRATO: cena indicada por um participante (RF-LAN-15).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SceneSuggestion {
+    pub by: ParticipantId,
+    pub scene: SceneId,
+    pub version: String,
+    pub name: String,
+    pub duration_ms: Ms,
+    pub characters: u32,
+    pub lines: u32,
 }
 
 /// CONTRATO: cria a sessão single player como sessão de um participante que é o host (RF-SES-02).

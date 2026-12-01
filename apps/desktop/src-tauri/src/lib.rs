@@ -87,7 +87,12 @@ comando!(sessao_iniciar(modo: String, jogadores: Vec<JogadorLocal>) -> SessionVi
     a.sessoes.iniciar(&a, modo, &jogadores)
 });
 comando!(sessao_lan_entrar(codigo_ou_endereco: String, nome: String) -> SessionView => |a| a.sessoes.entrar_lan(&a, &codigo_ou_endereco, &nome));
+comando!(sessao_sair() -> () => |a| { a.sessoes.sair(); Ok(()) });
 comando!(sessao_lan_info() -> Option<InfoSalaLan> => |a| Ok(a.sessoes.info_lan()));
+comando!(sala_baixar_cena() -> () => |a| a.sessoes.baixar_cena());
+comando!(sala_indicar_cena(pasta: String) -> SessionView => |a| a.sessoes.indicar_cena(&a, Path::new(&pasta)));
+comando!(sala_trocar_cena(pasta: String) -> SessionView => |a| a.sessoes.trocar_cena(&a, Path::new(&pasta)));
+comando!(sala_usar_indicada(cena: String, versao: String) -> SessionView => |a| a.sessoes.usar_indicada(&a, &cena, &versao));
 comando!(lan_firewall_estado() -> Option<bool> => |_a| Ok(firewall::liberado()));
 comando!(lan_firewall_liberar() -> () => |a| firewall::liberar(&a.pastas.dados.join("tmp")));
 comando!(sessao_comando(participante: String, comando: Command) -> SessionView => |a| a.sessoes.comando(&a, &participante, comando));
@@ -106,6 +111,8 @@ comando!(exportar_cancelar() -> () => |a| { a.cancelar_exportacao(); Ok(()) });
 comando!(perfil_atual() -> dubsim_scoring::Profile => |a| a.perfil_atual());
 comando!(perfis_listar() -> Vec<dubsim_scoring::Profile> => |a| a.perfis());
 comando!(perfil_criar(nome: String) -> dubsim_scoring::Profile => |a| a.criar_perfil(&nome));
+comando!(perfil_renomear(nome: String) -> dubsim_scoring::Profile => |a| a.renomear_perfil(&nome));
+comando!(perfil_foto(caminho: Option<String>) -> dubsim_scoring::Profile => |a| a.definir_avatar(caminho.as_deref().map(Path::new)));
 comando!(perfil_escolher(id: String) -> dubsim_scoring::Profile => |a| a.escolher_perfil(&id));
 
 /// Ponto de entrada do app desktop.
@@ -169,6 +176,11 @@ pub fn run() {
             sessao_iniciar,
             sessao_lan_entrar,
             sessao_lan_info,
+            sessao_sair,
+            sala_baixar_cena,
+            sala_indicar_cena,
+            sala_trocar_cena,
+            sala_usar_indicada,
             lan_firewall_estado,
             lan_firewall_liberar,
             sessao_comando,
@@ -182,6 +194,8 @@ pub fn run() {
             perfis_listar,
             perfil_criar,
             perfil_escolher,
+            perfil_renomear,
+            perfil_foto,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Simulador de Dublagem");

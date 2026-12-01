@@ -48,6 +48,19 @@ pub enum TransportEvent {
         /// Resumo conferido (igual ao calculado pelo remetente).
         sha256: Sha256Digest,
     },
+    /// Lado receptor: progresso de um arquivo grande chegando (no máximo um
+    /// evento por ponto percentual). Só informativo: o arquivo só vale com
+    /// [`TransportEvent::FileReceived`]. Transportes podem não emitir.
+    FileProgress {
+        /// Remetente.
+        from: PeerId,
+        /// Identificador do arquivo.
+        file_id: FileId,
+        /// Bytes recebidos até agora.
+        received: u64,
+        /// Tamanho total anunciado.
+        total: u64,
+    },
     /// Lado receptor: uma cópia do arquivo chegou com resumo diferente do
     /// informado pelo remetente. A cópia foi descartada e o transporte já
     /// pediu o reenvio; nada precisa ser feito pela aplicação.
