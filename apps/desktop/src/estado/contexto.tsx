@@ -16,6 +16,7 @@ import type { ProjetoAberto } from "../tipos/projeto";
 import type { JogadorLocal, ModoSessao, Perfil } from "../tipos/estudio";
 import type { SessionView } from "../tipos/sessao";
 import { mensagemDeErro } from "../util/formato";
+import { avisar } from "../util/notificar";
 
 export type Tela =
   | { nome: "inicio" }
@@ -151,8 +152,16 @@ export function ProvedorApp({ nucleo, simulado, telaInicial, projetoInicial, chi
   return <Contexto.Provider value={valor}>{children}</Contexto.Provider>;
 }
 
+export interface OpcoesAcao {
+  /** mostra o erro só no componente (via `erro`), sem toast */
+  inline?: boolean;
+  /** título do toast de erro */
+  titulo?: string;
+}
+
 /**
- * Executa um comando do núcleo mostrando o erro em PT-BR que ele devolver.
+ * Executa um comando do núcleo mostrando o erro em PT-BR que ele devolver (toast vermelho,
+ * ou só no componente com `{ inline: true }`).
  * `rodar` devolve o resultado ou `undefined` em caso de erro.
  */
 export function useAcao() {
@@ -165,13 +174,16 @@ export function useAcao() {
       montado.current = false;
     };
   }, []);
-  const rodar = useCallback(async <T,>(f: () => Promise<T>): Promise<T | undefined> => {
+  const rodar = useCallback(async <T,>(f: () => Promise<T>, opcoes?: OpcoesAcao): Promise<T | undefined> => {
     setErro(null);
     setOcupado(true);
     try {
       return await f();
     } catch (e) {
-      if (montado.current) setErro(mensagemDeErro(e));
+      const msg = mensagemDeErro(e);
+      if (montado.current) setErro(msg);
+      // erro de campo aparece no próprio componente; o resto vira toast vermelho
+      if (!opcoes?.inline) avisar.falha(msg, opcoes?.titulo);
       return undefined;
     } finally {
       if (montado.current) setOcupado(false);

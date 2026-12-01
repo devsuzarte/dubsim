@@ -15,6 +15,7 @@ import type { Camada, Clipe, Edicao, Fala, Personagem, Projeto, ProjetoAberto } 
 import { COR, corDaCamada, corDoPersonagem } from "../../util/cores";
 import { mmss, passoDaRegua } from "../../util/formato";
 import type { Alvo, Ferramenta, Intervalo, Selecao } from "./tipos";
+import { tr, trn } from "../../i18n";
 
 // O InertiaPlugin precisa estar registrado para `inertia: true` (feito em animacao/gsap.ts).
 void InertiaPlugin;
@@ -103,12 +104,12 @@ export function LinhaDoTempo(props: Props) {
   const falaSelecionada = selecao?.tipo === "fala" ? p.lines.find((l) => l.id === selecao.fala) : undefined;
 
   return (
-    <section className={`lt lt--${props.ferramenta}`} aria-label="Linha do tempo">
+    <section className={`lt lt--${props.ferramenta}`} aria-label={tr("Linha do tempo")}>
       <div className="lt__cabecas">
         <div className="lt__cabeca lt__cabeca--regua" aria-hidden="true" />
         <div className="lt__cabeca">
-          <span className="lt__id">V1</span>
-          <span className="lt__nome">Vídeo principal</span>
+          <span className="lt__id">{tr("V1")}</span>
+          <span className="lt__nome">{tr("Vídeo principal")}</span>
         </div>
         {a0.map((c) => (
           <CabecaCamada key={c.id} projeto={p} camada={c} selecionada={selecao?.tipo === "camada" && selecao.camada === c.id} {...props} />
@@ -135,9 +136,9 @@ export function LinhaDoTempo(props: Props) {
                   ? props.aoAviso("O vídeo não é editável no MVP: edite só o áudio.")
                   : undefined
               }
-              aria-label={`Vídeo ${p.video?.file.split("/").pop() ?? "sem vídeo"} (não editável)`}
+              aria-label={tr("Vídeo {nome} (não editável)", { nome: p.video?.file.split("/").pop() ?? tr("sem vídeo") })}
             >
-              <span className="clipe__rotulo">{p.video?.file.split("/").pop() ?? "Sem vídeo"}</span>
+              <span className="clipe__rotulo">{p.video?.file.split("/").pop() ?? tr("Sem vídeo")}</span>
             </button>
           </div>
 
@@ -180,8 +181,8 @@ function CabecaCamada({
         type="button"
         className="lt__nome-botao"
         onClick={() => aoAcao({ tipo: "camada", camada: camada.id }, 0)}
-        aria-label={`Camada ${id}, ${camada.name}`}
-        title={ehA0(camada) ? "A0: áudio original (guia de quem dubla; não vai para o vídeo final)" : camada.name}
+        aria-label={tr("Camada {id}, {nome}", { id, nome: camada.name })}
+        title={ehA0(camada) ? tr("A0: áudio original (guia de quem dubla; não vai para o vídeo final)") : camada.name}
       >
         <span className="lt__id">{id}</span>
         <span className="lt__cor" style={{ background: corDaCamada(projeto, camada) }} aria-hidden="true" />
@@ -190,21 +191,19 @@ function CabecaCamada({
       <button
         type="button"
         className="ms"
-        aria-label={`Mudo: ${camada.name}`}
+        aria-label={tr("Mudo: {nome}", { nome: camada.name })}
         aria-pressed={camada.muted}
         onClick={() => void aoEditar({ type: "set_layer_mute", layer: camada.id, muted: !camada.muted })}
       >
-        M
-      </button>
+        {tr("M")}</button>
       <button
         type="button"
         className="ms"
-        aria-label={`Solo: ${camada.name}`}
+        aria-label={tr("Solo: {nome}", { nome: camada.name })}
         aria-pressed={camada.solo}
         onClick={() => void aoEditar({ type: "set_layer_solo", layer: camada.id, solo: !camada.solo })}
       >
-        S
-      </button>
+        {tr("S")}</button>
     </div>
   );
 }
@@ -218,8 +217,8 @@ function CabecaPersonagem({ projeto, personagem, aoAcao }: Props & { projeto: Pr
         type="button"
         className="lt__nome-botao"
         onClick={() => aoAcao({ tipo: "personagem", personagem: personagem.id }, 0)}
-        aria-label={`Falas ${id}, ${personagem.name}`}
-        title={`${personagem.name}: ${falas} ${falas === 1 ? "fala" : "falas"}`}
+        aria-label={tr("Falas {id}, {nome}", { id, nome: personagem.name })}
+        title={`${personagem.name}: ${trn(falas, "1 fala", "{n} falas")}`}
       >
         <span className="lt__id">{id}</span>
         <span className="lt__cor" style={{ background: corDoPersonagem(projeto, personagem.id) }} aria-hidden="true" />
@@ -245,7 +244,7 @@ function Regua({
       className="regua"
       role="slider"
       tabIndex={0}
-      aria-label="Régua: clique para posicionar o cursor"
+      aria-label={tr("Régua: clique para posicionar o cursor")}
       aria-valuemin={0}
       aria-valuemax={Math.round(dur / 1000)}
       aria-valuenow={0}
@@ -354,7 +353,7 @@ function Cursor({
 
   return (
     <div ref={ref} className="cursor" style={{ left: 0 }} data-posicao="0">
-      <div ref={alca} className="cursor__alca" aria-hidden="true" title="Arraste para mover o cursor" />
+      <div ref={alca} className="cursor__alca" aria-hidden="true" title={tr("Arraste para mover o cursor")} />
     </div>
   );
 }
@@ -439,7 +438,7 @@ function Intervalo({
       className={`lt__alca lt__alca--${ponta}`}
       role="slider"
       tabIndex={0}
-      aria-label={ponta === "inicio" ? "Início da fala (setas ajustam 10 ms)" : "Fim da fala (setas ajustam 10 ms)"}
+      aria-label={ponta === "inicio" ? tr("Início da fala (setas ajustam 10 ms)") : tr("Fim da fala (setas ajustam 10 ms)")}
       aria-valuenow={Math.round(ponta === "inicio" ? intervalo.inicio : intervalo.fim)}
       aria-valuemin={0}
       aria-valuemax={dur}
@@ -470,8 +469,8 @@ function Intervalo({
       {!intervalo.pendente && alca("fim")}
       <span className="lt__intervalo-tempo mono" aria-live="polite">
         {intervalo.pendente
-          ? `início ${mmss(intervalo.inicio)} · clique no fim`
-          : `${mmss(intervalo.inicio)}–${mmss(intervalo.fim)} · Enter confirma`}
+          ? tr("início {t} · clique no fim", { t: mmss(intervalo.inicio) })
+          : tr("{de}–{ate} · Enter confirma", { de: mmss(intervalo.inicio), ate: mmss(intervalo.fim) })}
       </span>
     </div>
   );
@@ -615,7 +614,7 @@ function MarcadorFala(props: Props & { fala: Fala; area: React.RefObject<HTMLDiv
         color: COR.fundo,
       }}
       aria-pressed={selecionada}
-      aria-label={`Fala ${n}, ${p.characters.find((c) => c.id === fala.character)?.name ?? ""}, de ${mmss(fala.start_ms)} a ${mmss(fala.end_ms)}${fala.text ? `: ${fala.text}` : ""}`}
+      aria-label={`${tr("Fala {n}, {nome}, de {de} a {ate}", { n, nome: p.characters.find((c) => c.id === fala.character)?.name ?? "", de: mmss(fala.start_ms), ate: mmss(fala.end_ms) })}${fala.text ? `: ${fala.text}` : ""}`}
       data-fala={fala.id}
       onClick={(e) => acao(e.clientX)}
       onKeyDown={(e) => {
@@ -637,11 +636,11 @@ function MarcadorFala(props: Props & { fala: Fala; area: React.RefObject<HTMLDiv
         />
       )}
       <span className="clipe__rotulo">
-        Fala {n}
+        {tr("Fala")}{" "}{n}
         {fala.text ? ` · ${fala.text}` : ""}
       </span>
-      <span ref={esq} className="clipe__borda clipe__borda--esq" aria-hidden="true" title="Arraste para ajustar o início" />
-      <span ref={dir} className="clipe__borda clipe__borda--dir" aria-hidden="true" title="Arraste para ajustar o fim" />
+      <span ref={esq} className="clipe__borda clipe__borda--esq" aria-hidden="true" title={tr("Arraste para ajustar o início")} />
+      <span ref={dir} className="clipe__borda clipe__borda--dir" aria-hidden="true" title={tr("Arraste para ajustar o fim")} />
     </div>
   );
 }
@@ -783,7 +782,7 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
         color: "#D6D8DE",
       }}
       aria-pressed={selecionado}
-      aria-label={`Clipe ${id} ${rotulo}, de ${mmss(clipe.start_ms)} a ${mmss(clipe.start_ms + clipe.duration_ms)}`}
+      aria-label={tr("Clipe {id} {rotulo}, de {de} a {ate}", { id, rotulo, de: mmss(clipe.start_ms), ate: mmss(clipe.start_ms + clipe.duration_ms) })}
       data-clipe={clipe.id}
       onClick={(e) => acao(e.clientX)}
       onKeyDown={(e) => {
@@ -805,8 +804,8 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
         />
       )}
       <span className="clipe__rotulo">{rotulo}</span>
-      <span ref={esq} className="clipe__borda clipe__borda--esq" aria-hidden="true" title="Arraste para aparar ou recuperar o início" />
-      <span ref={dir} className="clipe__borda clipe__borda--dir" aria-hidden="true" title="Arraste para aparar ou recuperar o fim" />
+      <span ref={esq} className="clipe__borda clipe__borda--esq" aria-hidden="true" title={tr("Arraste para aparar ou recuperar o início")} />
+      <span ref={dir} className="clipe__borda clipe__borda--dir" aria-hidden="true" title={tr("Arraste para aparar ou recuperar o fim")} />
     </div>
   );
 }

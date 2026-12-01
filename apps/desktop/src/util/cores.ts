@@ -1,19 +1,20 @@
 // Paleta do design aprovado e cores fixas por jogador e personagem (docs/03 §1, princípio 6).
 import type { Camada, Projeto } from "../tipos/projeto";
 
+// Cores ligadas às variáveis CSS do tema (Personalizar): mudam junto com a predefinição.
 export const COR = {
-  fundo: "#0B0C10",
-  superficie: "#14161C",
-  superficie2: "#1A1D25",
-  superficie3: "#1C1F27",
-  borda: "#22252E",
-  borda2: "#2E323D",
-  texto: "#F2F1EE",
-  secundario: "#A3A7B3",
-  laranja: "#FF6A2B",
-  ciano: "#49D3E6",
-  amarelo: "#FFC24B",
-  apagado: "#2A2E38",
+  fundo: "var(--fundo)",
+  superficie: "var(--sup)",
+  superficie2: "var(--sup2)",
+  superficie3: "var(--sup3)",
+  borda: "var(--borda)",
+  borda2: "var(--borda2)",
+  texto: "var(--texto)",
+  secundario: "var(--suave)",
+  laranja: "var(--laranja)",
+  ciano: "var(--ciano)",
+  amarelo: "var(--amarelo)",
+  apagado: "var(--apagado)",
 } as const;
 
 /** Cor de cada jogador pela ordem na sessão: J1 laranja, J2 ciano (design da Sala). */

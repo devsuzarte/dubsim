@@ -96,6 +96,8 @@ export interface Perfil {
   nome: string;
   /** Foto (imagem ou GIF até 4 MB), caminho absoluto no PC; null = iniciais. */
   avatar: string | null;
+  /** imagem original da foto (para ajustar o recorte de novo) */
+  avatar_original: string | null;
   nivel: number;
   xp: number;
   xp_nivel_atual: number;

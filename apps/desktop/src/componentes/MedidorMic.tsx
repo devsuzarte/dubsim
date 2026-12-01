@@ -1,5 +1,6 @@
 // Medidor do microfone (evento `nivel_entrada`). Atualiza o DOM direto, sem re-render,
 // porque o núcleo manda o nível muitas vezes por segundo.
+import { tr } from "../i18n";
 import { useRef } from "react";
 import { useEventoNucleo } from "../estado/contexto";
 import type { NivelEntrada } from "../tipos/estudio";
@@ -25,7 +26,8 @@ interface Props {
   compacto?: boolean;
 }
 
-export function MedidorMic({ participante, rotulo = "Nível do microfone", compacto }: Props) {
+export function MedidorMic({ participante, rotulo, compacto }: Props) {
+  rotulo ??= tr("Nível do microfone");
   const ref = useRef<HTMLDivElement | null>(null);
   const pico = useRef({ n: 0, ate: 0 });
 

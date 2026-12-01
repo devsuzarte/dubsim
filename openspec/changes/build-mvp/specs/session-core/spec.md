@@ -1,7 +1,22 @@
 ## ADDED Requirements
 
+### Requirement: RF-SES-15 Espectadores
+Qualquer pessoa SHALL poder entrar na sessão como espectador (`watch`) em qualquer estado, menos encerrada. Espectadores ficam em `spectators`, separados dos participantes: MUST NOT pegar personagem, gravar, pedir a nota nem contar para "todos prontos", "todos terminaram" ou "todos pediram a nota". Qualquer outro comando de espectador MUST ser recusado com `spectator_only`; ele pode sair (`leave`) e o host pode removê-lo (`kick`).
+
+#### Scenario: Entrar durante a gravação
+- **WHEN** alguém envia `watch` com a sessão em gravação
+- **THEN** ele aparece em `spectators` e a gravação continua sem esperar por ele
+
+#### Scenario: Nota sem o espectador
+- **WHEN** os dois participantes pedem a nota e há um espectador
+- **THEN** a sessão vai para resultados
+
+#### Scenario: Espectador tenta dublar
+- **WHEN** um espectador envia `claim_character`
+- **THEN** o comando é recusado com o código `spectator_only`
+
 ### Requirement: RF-SES-14 Cena da sessão e nova rodada
-A visão da sessão SHALL trazer o roteiro da cena (`script`, com nome e versão), a situação da cena por participante (`scene_status`; sem entrada = tem a cena) e as cenas indicadas (`suggestions`). Só o host SHALL poder enviar `change_scene` e `new_round`, que limpam personagens, takes e pedidos de nota e voltam à escolha de personagens. `start_recording` MUST ser recusado com `scene_not_ready` enquanto alguém não estiver pronto.
+A visão da sessão SHALL trazer o roteiro da cena (`script`, com nome e versão), a situação da cena por participante (`scene_status`; sem entrada = tem a cena) e as cenas indicadas (`suggestions`). Só o host SHALL poder enviar `change_scene` (limpa personagens, takes e pedidos de nota) e `new_round` (mantém os personagens e limpa takes e pedidos de nota); os dois voltam à escolha de personagens. `start_recording` MUST ser recusado com `scene_not_ready` enquanto alguém não estiver pronto.
 
 #### Scenario: Nova rodada
 - **WHEN** a sessão está em resultados e o host envia `new_round`

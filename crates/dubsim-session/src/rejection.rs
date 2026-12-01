@@ -67,6 +67,8 @@ pub enum RejectionCode {
     InvalidScript,
     /// A cena indicada já é a da sala.
     AlreadyCurrentScene,
+    /// Espectador só assiste (e sai).
+    SpectatorOnly,
 }
 
 impl RejectionCode {
@@ -102,6 +104,7 @@ impl RejectionCode {
             RejectionCode::SceneNotReady => "scene_not_ready",
             RejectionCode::InvalidScript => "invalid_script",
             RejectionCode::AlreadyCurrentScene => "already_current_scene",
+            RejectionCode::SpectatorOnly => "spectator_only",
         }
     }
 }

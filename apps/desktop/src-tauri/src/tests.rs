@@ -102,27 +102,96 @@ fn perfil_nome_generico_renomear_e_foto() {
     assert_eq!(app.renomear_perfil("  Benjamin ").unwrap().nome, "Benjamin");
     assert!(app.renomear_perfil("   ").is_err());
 
-    let gif = dir.path().join("eu.gif");
-    std::fs::write(&gif, b"GIF89a").unwrap();
-    let com_foto = app.definir_avatar(Some(&gif)).unwrap();
-    let foto = com_foto.avatar.clone().expect("foto");
-    assert!(Path::new(&foto).exists() && foto.ends_with(".gif"));
-
+    // passo 1: a imagem escolhida é copiada (até 10 MB) para a pasta de dados
     let grande = dir.path().join("grande.png");
-    std::fs::write(&grande, vec![0u8; 4 * 1024 * 1024 + 1]).unwrap();
-    assert!(app
-        .definir_avatar(Some(&grande))
-        .unwrap_err()
-        .contains("4 MB"));
+    std::fs::write(&grande, vec![0u8; 10 * 1024 * 1024 + 1]).unwrap();
+    assert!(app.preparar_foto(&grande).unwrap_err().contains("10 MB"));
     let txt = dir.path().join("a.txt");
     std::fs::write(&txt, b"x").unwrap();
-    assert!(app.definir_avatar(Some(&txt)).is_err());
+    assert!(app.preparar_foto(&txt).is_err());
+    assert!(
+        app.definir_foto(&txt, None, 0).is_err(),
+        "só aceita a cópia preparada"
+    );
 
-    let sem = app.definir_avatar(None).unwrap();
-    assert!(sem.avatar.is_none());
+    let gif = dir.path().join("eu.gif");
+    std::fs::write(&gif, b"GIF89a").unwrap();
+    let copia = app.preparar_foto(&gif).unwrap();
+    let sem_recorte = app.definir_foto(Path::new(&copia), None, 0).unwrap();
+    let foto = sem_recorte.avatar.clone().expect("foto");
+    assert!(Path::new(&foto).exists() && foto.ends_with(".gif"));
+    assert_eq!(sem_recorte.avatar_original.as_deref(), Some(copia.as_str()));
+
+    // passo 2 com recorte e giro (precisa do FFmpeg)
+    let Ok(ffmpeg) = dubsim_media::Ffmpeg::locate() else {
+        return;
+    };
+    let png = dir.path().join("eu.png");
+    let ok = std::process::Command::new(ffmpeg.ffmpeg_path())
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+        ])
+        .arg("color=c=red:s=64x48")
+        .args(["-frames:v", "1"])
+        .arg(&png)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        return;
+    }
+    let copia = app.preparar_foto(&png).unwrap();
+    let r = dubsim_media::Recorte {
+        x: 0,
+        y: 8,
+        w: 48,
+        h: 48,
+    };
+    let recortada = app.definir_foto(Path::new(&copia), Some(r), 1).unwrap();
+    let nova = recortada.avatar.clone().unwrap();
+    assert!(nova.ends_with(".png"));
+    let info = ffmpeg.probe(Path::new(&nova)).unwrap();
+    let v = info.video.expect("imagem");
+    assert_eq!((v.width, v.height), (256, 256));
     assert!(
         !Path::new(&foto).exists(),
         "a foto antiga sai da pasta de dados"
+    );
+}
+
+#[test]
+fn capa_da_cena_escolhida_ou_primeiro_quadro() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mp4) = mp4_de_teste(dir.path(), 2) else {
+        return;
+    };
+    let (app, _) = app_de_teste(dir.path());
+    let aberto = app.importar_mp4(&mp4).unwrap();
+    let capa = app.biblioteca()[0].capa.clone().expect("primeiro quadro");
+    assert!(capa.ends_with(".miniatura.jpg") && Path::new(&capa).is_file());
+    let img = dir.path().join("capa.webp");
+    std::fs::write(&img, b"RIFF").unwrap();
+    app.definir_capa(Path::new(&aberto.pasta), Some(&img))
+        .unwrap();
+    assert!(app.biblioteca()[0]
+        .capa
+        .clone()
+        .unwrap()
+        .ends_with("capa.webp"));
+    app.definir_capa(Path::new(&aberto.pasta), None).unwrap();
+    assert!(app.biblioteca()[0]
+        .capa
+        .clone()
+        .unwrap()
+        .ends_with(".miniatura.jpg"));
+    assert!(
+        app.definir_capa(dir.path(), None).is_err(),
+        "só cenas da biblioteca"
     );
 }
 
@@ -392,7 +461,7 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
     let (amigo, _) = app_de_teste(&dir.path().join("amigo"));
     let view = amigo
         .sessoes
-        .entrar_lan(&amigo, &format!("127.0.0.1:{}", info.porta), "Amigo")
+        .entrar_lan(&amigo, &format!("127.0.0.1:{}", info.porta), "Amigo", false)
         .unwrap();
     let id_amigo = view
         .participants
@@ -432,6 +501,21 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
         1,
         "a cena ficou na biblioteca do amigo (não precisa baixar de novo)"
     );
+
+    // RF-SES-15: um espectador entra, não precisa da cena e não segura a gravação
+    let (plateia, _) = app_de_teste(&dir.path().join("plateia"));
+    let vp = plateia
+        .sessoes
+        .entrar_lan(
+            &plateia,
+            &format!("127.0.0.1:{}", info.porta),
+            "Plateia",
+            true,
+        )
+        .unwrap();
+    assert!(vp.spectators.iter().any(|x| x.name == "Plateia"));
+    assert!(vp.participants.iter().all(|x| x.name != "Plateia"));
+    assert!(plateia.sessoes.espectador());
 
     amigo
         .sessoes
@@ -501,6 +585,17 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
             .any(|t| t.participant.as_str() == id_amigo)),
         "o amigo recebeu a cena final com as gravações"
     );
+    assert!(
+        esperar(Duration::from_secs(10), || {
+            plateia.projeto_aberto().is_ok_and(|p| {
+                p.projeto
+                    .takes
+                    .iter()
+                    .any(|t| t.participant.as_str() == id_amigo)
+            })
+        }),
+        "o espectador recebeu a cena dublada para assistir à estreia"
+    );
     host.sessoes
         .comando(&host, "anfitriao", Command::ReadyForResults)
         .unwrap();
@@ -516,6 +611,21 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
                 .is_some_and(|v| v.state == SessionState::Results)
         }),
         "a nota aparece quando todos pedem"
+    );
+    assert!(
+        esperar(Duration::from_secs(5), || {
+            plateia
+                .sessoes
+                .view()
+                .is_some_and(|v| v.state == SessionState::Results)
+        }),
+        "o espectador vê a nota junto com todo mundo"
+    );
+    let r = plateia.resultado_cena_com(false).unwrap();
+    assert!(r.nota <= 100);
+    assert!(
+        plateia.perfil_atual().unwrap().historico.is_empty(),
+        "assistir não entra no histórico do espectador"
     );
 }
 

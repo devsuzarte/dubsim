@@ -2,6 +2,7 @@
 // Fecha com Esc, com o botão de fechar ou clicando fora; devolve o foco ao fechar.
 import { useEffect, useRef, type ReactNode } from "react";
 import { Icone } from "./Icone";
+import { tr } from "../i18n";
 
 interface Props {
   titulo: string;
@@ -46,7 +47,7 @@ export function Modal({ titulo, aberto, aoFechar, children, largura = "media" }:
       >
         <header className="modal__topo">
           <h2 className="modal__titulo">{titulo}</h2>
-          <button type="button" className="botao-icone botao-icone--pequeno modal__fechar" aria-label="Fechar" onClick={aoFechar}>
+          <button type="button" className="botao-icone botao-icone--pequeno modal__fechar" aria-label={tr("Fechar")} onClick={aoFechar}>
             <Icone nome="fechar" tamanho={16} />
           </button>
         </header>

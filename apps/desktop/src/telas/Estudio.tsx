@@ -14,7 +14,9 @@ import { useAcao, useApp, useEventoNucleo } from "../estado/contexto";
 import { useQuadroDoRelogio } from "../estado/relogio";
 import { cmd, comecarGravacao, excluidosDaSessao } from "../estado/sessao";
 import { CURVA, comPreferencia, gsap, movimentoReduzido } from "../animacao/gsap";
-import { Aviso, BotaoVoltar } from "../componentes/Basicos";
+import { BotaoVoltar } from "../componentes/Basicos";
+import { avisar } from "../util/notificar";
+import { tr } from "../i18n";
 import { FormaDeOnda } from "../componentes/FormaDeOnda";
 import { Icone } from "../componentes/Icone";
 import { MedidorMic } from "../componentes/MedidorMic";
@@ -86,7 +88,7 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
   const { nucleo, navegar, sessao, modo, locais, definirSessao, pausarEventos } = app;
   const aberto = app.projeto;
   const p = aberto?.projeto;
-  const { rodar, erro, setErro } = useAcao();
+  const { rodar } = useAcao();
   const idsLocais = useMemo(() => new Set(locais.map((j) => j.id)), [locais]);
 
   // Falas deste computador: todas no single player; as dos personagens dos jogadores locais
@@ -105,7 +107,6 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
   const [estado, setEstado] = useState<EstadoGravacao | null>(null);
   const [guia, setGuia] = useState(true);
   const [tocando, setTocando] = useState(false);
-  const [aviso, setAviso] = useState<string | null>(null);
   const [aguardando, setAguardando] = useState(false);
   const tentativa = useRef<{ participante: string; resolvido: boolean; parando: boolean } | null>(null);
   const cursorRef = useRef<HTMLDivElement | null>(null);
@@ -169,7 +170,7 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
     (e) => {
       if (!idsLocais.has(e.participante)) return;
       setEstado(e);
-      if (e.fase === "erro" && e.mensagem) setAviso(e.mensagem);
+      if (e.fase === "erro" && e.mensagem) avisar.falha(e.mensagem, tr("A gravação falhou"));
       const t = tentativa.current;
       // fim automático no pós-roll: busca o take (sem mostrar nota, RF-EXP-05 revisto)
       if (e.fase === "concluida" && t && !t.resolvido && !t.parando) {
@@ -216,7 +217,6 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
       const f = minhas[novo];
       if (!f || ocupado) return;
       setFalaId(f.id);
-      setAviso(null);
       void nucleo.posicionar(Math.max(0, f.start_ms - PRE_ROLL_MS)).catch(() => undefined);
     },
     [minhas, ocupado, nucleo],
@@ -237,10 +237,9 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
       return;
     }
     if (!donoLocal) {
-      setAviso("Esta fala é de outro jogador.");
+      avisar.aviso(tr("Fala de outro jogador"), tr("Escolha uma fala dos seus personagens."));
       return;
     }
-    setAviso(null);
     if (tocando) await nucleo.pausar().catch(() => undefined);
     let s = sessao;
     if (s.state === "character_selection" || s.state === "lobby") {
@@ -320,15 +319,14 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
     return (
       <div className="tela tela--vazia">
         <header className="topo">
-          <BotaoVoltar rotulo="Voltar ao início" aoClicar={() => navegar({ nome: "inicio" })} />
-          <span className="topo__titulo">Estúdio</span>
+          <BotaoVoltar rotulo={tr("Voltar ao início")} aoClicar={() => navegar({ nome: "inicio" })} />
+          <span className="topo__titulo">{tr("Estúdio")}</span>
         </header>
         <main className="vazio">
-          <h1 className="titulo-secao">Nenhuma cena em gravação</h1>
-          <p className="texto-suave">Escolha uma cena da biblioteca na tela inicial.</p>
+          <h1 className="titulo-secao">{tr("Nenhuma cena em gravação")}</h1>
+          <p className="texto-suave">{tr("Escolha uma cena da biblioteca na tela inicial.")}</p>
           <button type="button" className="botao botao--laranja" onClick={() => navegar({ nome: "inicio" })}>
-            Ir para o início
-          </button>
+            {tr("Ir para o início")}</button>
         </main>
       </div>
     );
@@ -341,22 +339,21 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
   return (
     <div className="tela tela--estudio">
       <header className="topo topo--estudio">
-        <BotaoVoltar rotulo="Voltar ao início" aoClicar={() => navegar({ nome: "inicio" })} />
+        <BotaoVoltar rotulo={tr("Voltar ao início")} aoClicar={() => navegar({ nome: "inicio" })} />
         <span className="topo__titulo">{p.name}</span>
         <span className="topo__espaco" />
-        <div className="caixa-mic" aria-label="Microfone">
+        <div className="caixa-mic" aria-label={tr("Microfone")}>
           <Icone nome="microfone" tamanho={16} />
           <MedidorMic participante={donoLocal?.id ?? locais[0]?.id ?? null} compacto />
         </div>
       </header>
 
       <main className="estudio">
-        <section className="estudio__palco" aria-label="Vídeo">
-          <PreviaVideo projeto={aberto} rotuloVazio="QUADRO DO VÍDEO" className="video--estudio">
+        <section className="estudio__palco" aria-label={tr("Vídeo")}>
+          <PreviaVideo projeto={aberto} rotuloVazio={tr("QUADRO DO VÍDEO")} className="video--estudio">
             {fase === "gravando" && (
               <span className="selo-gravando" role="status">
-                ● GRAVANDO
-              </span>
+                {tr("● GRAVANDO")}</span>
             )}
             {fase === "contagem" && estado?.contagem && (
               <div className="contagem" aria-live="assertive">
@@ -374,36 +371,34 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
               {nomePersonagem(fala.character).toUpperCase()}
               {modo !== "sozinho" && donoLocal && (
                 <span className="estudio__vez" style={{ color: corDoJogador(Math.max(0, indiceDono)) }}>
-                  {" · "}vez de {donoLocal.nome}
+                  {" · "}{tr("vez de")}{" "}{donoLocal.nome}
                 </span>
               )}
             </span>
             <p className="estudio__texto">“{fala.text}”</p>
           </div>
         ) : (
-          <p className="texto-suave estudio__fala">Nenhuma fala para você dublar nesta cena.</p>
+          <p className="texto-suave estudio__fala">{tr("Nenhuma fala para você dublar nesta cena.")}</p>
         )}
 
-        <div className="estudio__barra" role="toolbar" aria-label="Ações da gravação">
+        <div className="estudio__barra" role="toolbar" aria-label={tr("Ações da gravação")}>
           <div className="estudio__progresso">
             <span className="estudio__contador">
-              Fala {indice + 1} de {minhas.length}
+              {tr("Fala")}{" "}{indice + 1} {" "}{tr("de")}{" "}{minhas.length}
             </span>
             <div className="barra barra--fina" aria-hidden="true">
               <div className="barra__preenchida" style={{ width: `${porcentagem}%` }} />
             </div>
             <span className="texto-suave texto-pequeno" aria-live="polite">
-              {porcentagem}% concluído
-            </span>
+              {porcentagem}{tr("% concluído")}</span>
           </div>
 
           <div className="estudio__acoes">
-            <button type="button" className="icone-botao" aria-label="Fala anterior" title="Fala anterior (←)" onClick={() => irPara(indice - 1)} disabled={indice <= 0 || ocupado}>
+            <button type="button" className="icone-botao" aria-label={tr("Fala anterior")} title={tr("Fala anterior (←)")} onClick={() => irPara(indice - 1)} disabled={indice <= 0 || ocupado}>
               <Icone nome="anterior" />
             </button>
-            <button type="button" className="botao botao--contorno botao--acao" onClick={ouvirTrecho} disabled={!fala || ocupado} title="Ouvir o trecho original (O)">
-              <Icone nome="ouvir" tamanho={16} /> Ouvir trecho
-            </button>
+            <button type="button" className="botao botao--contorno botao--acao" onClick={ouvirTrecho} disabled={!fala || ocupado} title={tr("Ouvir o trecho original (O)")}>
+              <Icone nome="ouvir" tamanho={16} /> {" "}{tr("Ouvir trecho")}</button>
             <button
               type="button"
               ref={botaoRecRef}
@@ -413,12 +408,11 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
               aria-keyshortcuts="Space"
             >
               <Icone nome={ocupado ? "parar" : "gravar"} tamanho={18} fill="currentColor" />
-              {ocupado ? "Parar" : takeAtivo ? "Regravar" : "Gravar"}
+              {ocupado ? tr("Parar") : takeAtivo ? tr("Regravar") : tr("Gravar")}
             </button>
             <button type="button" className="botao botao--contorno botao--acao" onClick={ouvirMinha} disabled={!takeAtivo || ocupado}>
-              <Icone nome="tocar" tamanho={16} /> Ouvir minha voz
-            </button>
-            <button type="button" className="icone-botao" aria-label="Próxima fala" title="Próxima fala (→)" onClick={() => irPara(indice + 1)} disabled={indice >= minhas.length - 1 || ocupado}>
+              <Icone nome="tocar" tamanho={16} /> {" "}{tr("Ouvir minha voz")}</button>
+            <button type="button" className="icone-botao" aria-label={tr("Próxima fala")} title={tr("Próxima fala (→)")} onClick={() => irPara(indice + 1)} disabled={indice >= minhas.length - 1 || ocupado}>
               <Icone nome="proxima" />
             </button>
           </div>
@@ -428,23 +422,22 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
               type="button"
               className={`icone-botao${guia ? " icone-botao--ativo" : ""}`}
               aria-pressed={guia}
-              aria-label={guia ? "Voz original durante a gravação: ligada" : "Voz original durante a gravação: desligada"}
-              title={guia ? "Voz original ligada (use fones de ouvido)" : "Voz original desligada"}
+              aria-label={guia ? tr("Voz original durante a gravação: ligada") : tr("Voz original durante a gravação: desligada")}
+              title={guia ? tr("Voz original ligada (use fones de ouvido)") : tr("Voz original desligada")}
               onClick={() => setGuia((g) => !g)}
               disabled={ocupado}
             >
               <Icone nome={guia ? "fones" : "sem-volume"} />
             </button>
             <button type="button" className="botao botao--contorno botao--acao" onClick={assistir} disabled={ocupado}>
-              <Icone nome={tocando ? "pausar" : "tocar"} tamanho={16} /> {tocando ? "Pausar" : "Assistir"}
+              <Icone nome={tocando ? "pausar" : "tocar"} tamanho={16} /> {tocando ? tr("Pausar") : tr("Assistir")}
             </button>
             <button type="button" className="botao botao--claro botao--acao" onClick={concluir} disabled={ocupado || aguardando}>
-              <Icone nome="feito" tamanho={16} /> Concluir
-            </button>
+              <Icone nome="feito" tamanho={16} /> {" "}{tr("Concluir")}</button>
           </div>
         </div>
 
-        <section className="faixa-fala" aria-label="Faixa da fala">
+        <section className="faixa-fala" aria-label={tr("Faixa da fala")}>
           <div className="faixa-fala__janela" style={{ left: `${((fala?.start_ms ?? 0) - janelaA) / total * 100}%`, width: `${(((fala?.end_ms ?? 0) - (fala?.start_ms ?? 0)) / total) * 100}%`, borderColor: cor }} aria-hidden="true" />
           <div className="faixa-fala__guia" style={{ color: cor }}>
             {ondasGuia.map((t) => (
@@ -464,31 +457,27 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
           )}
           <div className="faixa-fala__cursor" ref={cursorRef} aria-hidden="true" />
           <span className="faixa-fala__legenda texto-mini">
-            {guia ? "Voz original" : "Voz original (muda na gravação)"}
-            {takeAtivo ? " · sua gravação em azul" : ""}
+            {guia ? tr("Voz original") : tr("Voz original (muda na gravação)")}
+            {takeAtivo ? tr(" · sua gravação em azul") : ""}
           </span>
         </section>
 
         <div className="estudio__avisos">
-          <Aviso texto={erro ?? aviso} aoFechar={() => (erro ? setErro(null) : setAviso(null))} />
         </div>
       </main>
 
       {aguardando && sessao.state !== "results" && (
         <div className="modal" role="status">
           <div className="modal__caixa modal__caixa--estreita">
-            <h2 className="modal__titulo">Aguardando os outros jogadores</h2>
+            <h2 className="modal__titulo">{tr("Aguardando os outros jogadores")}</h2>
             <p className="texto-suave">
-              {prontos} de {participantes} prontos. A cena estreia para todos quando todos terminarem.
-            </p>
+              {prontos} {" "}{tr("de")}{" "}{participantes} {" "}{tr("prontos. A cena estreia para todos quando todos terminarem.")}</p>
             <div className="linha-botoes">
               <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => setAguardando(false)}>
-                Voltar a gravar
-              </button>
+                {tr("Voltar a gravar")}</button>
               {locais.some((j) => j.id === sessao.host) && (
                 <button type="button" className="botao botao--laranja botao--pequeno" onClick={() => void encerrarSemEsperar()}>
-                  Encerrar sem esperar
-                </button>
+                  {tr("Encerrar sem esperar")}</button>
               )}
             </div>
           </div>

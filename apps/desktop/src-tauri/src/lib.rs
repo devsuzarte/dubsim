@@ -86,7 +86,7 @@ comando!(sessao_iniciar(modo: String, jogadores: Vec<JogadorLocal>) -> SessionVi
     let modo = sessao::Modo::de_texto(&modo)?;
     a.sessoes.iniciar(&a, modo, &jogadores)
 });
-comando!(sessao_lan_entrar(codigo_ou_endereco: String, nome: String) -> SessionView => |a| a.sessoes.entrar_lan(&a, &codigo_ou_endereco, &nome));
+comando!(sessao_lan_entrar(codigo_ou_endereco: String, nome: String, espectador: Option<bool>) -> SessionView => |a| a.sessoes.entrar_lan(&a, &codigo_ou_endereco, &nome, espectador.unwrap_or(false)));
 comando!(sessao_sair() -> () => |a| { a.sessoes.sair(); Ok(()) });
 comando!(sessao_lan_info() -> Option<InfoSalaLan> => |a| Ok(a.sessoes.info_lan()));
 comando!(sala_baixar_cena() -> () => |a| a.sessoes.baixar_cena());
@@ -100,7 +100,7 @@ comando!(sessao_comando(participante: String, comando: Command) -> SessionView =
 // Gravação e resultado
 comando!(gravacao_iniciar(participante: String, fala: String, ouvir_original: Option<bool>) -> () => |a| a.iniciar_gravacao(&participante, &fala, ouvir_original.unwrap_or(true)));
 comando!(gravacao_parar(participante: String) -> TakeGravado => |a| a.parar_gravacao(&participante));
-comando!(cena_resultado() -> ResultadoCena => |a| a.resultado_cena());
+comando!(cena_resultado() -> ResultadoCena => |a| { let registrar = !a.sessoes.espectador(); a.resultado_cena_com(registrar) });
 
 // Exportação
 comando!(exportar_mp4(destino: String) -> () => |a| a.exportar(PathBuf::from(destino), true));
@@ -112,7 +112,12 @@ comando!(perfil_atual() -> dubsim_scoring::Profile => |a| a.perfil_atual());
 comando!(perfis_listar() -> Vec<dubsim_scoring::Profile> => |a| a.perfis());
 comando!(perfil_criar(nome: String) -> dubsim_scoring::Profile => |a| a.criar_perfil(&nome));
 comando!(perfil_renomear(nome: String) -> dubsim_scoring::Profile => |a| a.renomear_perfil(&nome));
-comando!(perfil_foto(caminho: Option<String>) -> dubsim_scoring::Profile => |a| a.definir_avatar(caminho.as_deref().map(Path::new)));
+comando!(perfil_foto_preparar(caminho: String) -> String => |a| a.preparar_foto(Path::new(&caminho)));
+comando!(perfil_foto(original: String, recorte: Option<dubsim_media::Recorte>, quartos: Option<u8>) -> dubsim_scoring::Profile => |a| a.definir_foto(Path::new(&original), recorte, quartos.unwrap_or(0)));
+comando!(aparencia_ler() -> serde_json::Value => |a| Ok(a.aparencia()));
+comando!(aparencia_salvar(valor: serde_json::Value) -> () => |a| a.salvar_aparencia(&valor));
+comando!(aparencia_imagem_fundo(caminho: String) -> String => |a| a.imagem_de_fundo(Path::new(&caminho)));
+comando!(biblioteca_capa(pasta: String, imagem: Option<String>) -> () => |a| a.definir_capa(Path::new(&pasta), imagem.as_deref().map(Path::new)));
 comando!(perfil_escolher(id: String) -> dubsim_scoring::Profile => |a| a.escolher_perfil(&id));
 
 /// Ponto de entrada do app desktop.
@@ -196,6 +201,11 @@ pub fn run() {
             perfil_escolher,
             perfil_renomear,
             perfil_foto,
+            perfil_foto_preparar,
+            biblioteca_capa,
+            aparencia_ler,
+            aparencia_salvar,
+            aparencia_imagem_fundo,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Simulador de Dublagem");

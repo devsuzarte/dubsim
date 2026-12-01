@@ -6,6 +6,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { useNucleo } from "../estado/contexto";
 import { useQuadroDoRelogio } from "../estado/relogio";
 import type { ProjetoAberto } from "../tipos/projeto";
+import { tr } from "../i18n";
 
 interface Props {
   projeto: ProjetoAberto | null;
@@ -65,12 +66,12 @@ export function PreviaVideo({ projeto, rotuloVazio = "Sem vídeo", className, ch
           preload="auto"
           disablePictureInPicture
           onError={() => setFalhou(true)}
-          aria-label={`Vídeo da cena ${projeto?.projeto.name ?? ""}`}
+          aria-label={tr("Vídeo da cena {nome}", { nome: projeto?.projeto.name ?? "" })}
         />
       )}
       {semVideo && (
         <div className="video__vazio" aria-hidden="true">
-          {falhou ? "Não foi possível carregar o vídeo" : rotuloVazio}
+          {falhou ? tr("Não foi possível carregar o vídeo") : rotuloVazio}
         </div>
       )}
       {children}

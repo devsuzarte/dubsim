@@ -19,6 +19,13 @@ pub enum Command {
         name: String,
         protocol_version: u32,
     },
+    /// Entrada como espectador (RF-SES-15): assiste à dublagem, à estreia e à nota sem
+    /// dublar. Aceito em qualquer estado (menos encerrada); `participant` = remetente.
+    Watch {
+        participant: ParticipantId,
+        name: String,
+        protocol_version: u32,
+    },
     /// O remetente sai da sessão (RF-SES-11). O host usa `Close`.
     Leave,
     /// O host remove um participante (RF-SES-11).
@@ -87,6 +94,7 @@ impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Command::Join { .. } => "join",
+            Command::Watch { .. } => "watch",
             Command::Leave => "leave",
             Command::Kick { .. } => "kick",
             Command::StartCharacterSelection => "start_character_selection",
@@ -114,6 +122,7 @@ impl Command {
     pub fn label_pt(&self) -> &'static str {
         match self {
             Command::Join { .. } => "entrar na sessão",
+            Command::Watch { .. } => "entrar como espectador",
             Command::Leave => "sair da sessão",
             Command::Kick { .. } => "remover participante",
             Command::StartCharacterSelection => "iniciar a seleção de personagens",
@@ -162,7 +171,9 @@ impl Command {
         use SessionState as S;
         match self {
             Command::Join { .. } => matches!(state, S::Lobby | S::CharacterSelection),
-            Command::Leave | Command::Kick { .. } | Command::Close => state != S::Closed,
+            Command::Watch { .. } | Command::Leave | Command::Kick { .. } | Command::Close => {
+                state != S::Closed
+            }
             Command::StartCharacterSelection => state == S::Lobby,
             Command::ClaimCharacter { .. }
             | Command::ReleaseCharacter { .. }

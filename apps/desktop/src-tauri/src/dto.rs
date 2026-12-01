@@ -29,6 +29,9 @@ pub struct ProjetoResumo {
     pub cena_id: String,
     #[serde(default)]
     pub versao: String,
+    /// Capa da cena (caminho absoluto): a escolhida ou o primeiro quadro do vídeo.
+    #[serde(default)]
+    pub capa: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

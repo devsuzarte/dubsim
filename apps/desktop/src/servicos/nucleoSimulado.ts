@@ -169,6 +169,7 @@ interface Documento {
   alterado: boolean;
   classificacao: string | null;
   atualizado: number;
+  capa?: string | null;
 }
 
 interface Sessao {
@@ -194,6 +195,8 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
   const depois = (ms: number, f: () => void) => setTimeout(f, Math.max(0, ms * escala));
   let contador = 0;
   const novoId = (prefixo: string) => `${prefixo}-${++contador}`;
+
+  let aparencia: unknown = null;
 
   // ---- canais de evento
   const canal = {
@@ -289,6 +292,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       id: "perfil-1",
       nome: "Dublador 0427",
       avatar: null,
+      avatar_original: null,
       nivel: 3,
       xp: 1240,
       xp_nivel_atual: 1000,
@@ -894,6 +898,64 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
   const pacotesExportados: { destino: string; incluirGravacoes: boolean }[] = [];
   (globalThis as { __pacotesSimulados?: typeof pacotesExportados }).__pacotesSimulados = pacotesExportados;
 
+  /** Espectador simulado: a dublagem já está rolando; depois vêm a estreia e a nota. */
+  function assistirSimulado(codigo: string, nome: string): SessionView {
+    const pasta = `${PASTA_BASE}/demo-ponte`;
+    if (!documentos.has(pasta)) registrar(demoPonte(), null, Date.now());
+    atual = documentos.get(pasta)!;
+    const [c1, c2] = atual.projeto.characters;
+    const assignments: Record<string, string> = {};
+    if (c1) assignments[c1.id] = "anfitriao-simulado";
+    if (c2) assignments[c2.id] = "amigo-simulado";
+    const id = novoId("sessao-simulada");
+    sessao = {
+      view: {
+        session_id: id,
+        protocol_version: 1,
+        scene: atual.projeto.id,
+        state: "recording",
+        host: "anfitriao-simulado",
+        participants: [
+          { id: "anfitriao-simulado", name: "Anfitrião (simulado)" },
+          { id: "amigo-simulado", name: "Amigo (simulado)" },
+        ],
+        spectators: [{ id: perfilAtual.id, name: nome }],
+        assignments,
+        max_participants: 4,
+        excluded: [],
+        finished: [],
+        takes: [],
+        consolidation: null,
+        applied_events: 1,
+        premiere_plays: 0,
+        ready_for_results: [],
+        script: roteiroDe(atual.projeto),
+        scene_status: {},
+        suggestions: [],
+      },
+      modo: "lan_host",
+      excluidos: new Set(),
+      terminou: new Set(),
+      regravacoes: 0,
+      resultado: null,
+    };
+    lan = { codigo, endereco: "192.0.2.10", enderecos: ["192.0.2.10"], porta: 47_820 };
+    const vivo = () => sessao?.view.session_id === id;
+    depois(1500, () => {
+      if (!vivo()) return;
+      sessao!.view.finished = ["amigo-simulado"];
+      emitirSessao();
+    });
+    depois(3000, () => {
+      if (!vivo()) return;
+      sessao!.view.finished = ["anfitriao-simulado", "amigo-simulado"];
+      mudarEstado("review");
+      emitirSessao();
+      canal.projeto.emitir(aberto(atual!));
+    });
+    return clonar(sessao.view);
+  }
+
   const nucleo: Nucleo = {
     // ---- projeto e editor
     async importarMp4(caminho) {
@@ -936,6 +998,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           atualizado_em_ms: d.atualizado,
           cena_id: d.projeto.id,
           versao: revisao(d.projeto),
+          capa: d.capa ?? null,
         }));
     },
     async biblioteca() {
@@ -963,6 +1026,11 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       if (!documentos.has(pasta)) throw "Essa cena não existe mais.";
       documentos.delete(pasta);
       if (atual?.pasta === pasta) atual = null;
+    },
+    async definirCapa(pasta, imagem) {
+      const d = documentos.get(pasta);
+      if (!d) throw "Essa cena não existe mais.";
+      d.capa = imagem;
     },
     async renomearCena(pasta, nome) {
       const d = documentos.get(pasta);
@@ -1110,6 +1178,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           script: roteiroDe(d.projeto),
           scene_status: {},
           suggestions: [],
+          spectators: [],
         },
         modo,
         excluidos: new Set(),
@@ -1130,9 +1199,10 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       }
       return clonar(sessao.view);
     },
-    async entrarSalaLan(codigo, nome) {
+    async entrarSalaLan(codigo, nome, espectador = false) {
       const c = codigo.trim().toUpperCase();
       if (c.length < 4) throw "Digite o código da sala (6 letras) ou o endereço do anfitrião.";
+      if (espectador) return assistirSimulado(c, nome);
       const pasta = `${PASTA_BASE}/demo-ponte`;
       if (!documentos.has(pasta)) registrar(demoPonte(), null, Date.now());
       atual = documentos.get(pasta)!;
@@ -1160,6 +1230,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           // simula quem ainda não tem a cena: precisa clicar em "Baixar a cena"
           scene_status: { [perfilAtual.id]: { ready: false, progress: 0 } },
           suggestions: [],
+          spectators: [],
         },
         modo: "lan_host",
         excluidos: new Set(),
@@ -1336,6 +1407,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         id: novoId("perfil"),
         nome,
         avatar: null,
+        avatar_original: null,
         nivel: 1,
         xp: 0,
         xp_nivel_atual: 0,
@@ -1352,9 +1424,22 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       perfilAtual.nome = n;
       return clonar(perfilAtual);
     },
-    async definirFotoPerfil(caminho) {
-      perfilAtual.avatar = caminho;
+    async prepararFoto(caminho) {
+      return caminho;
+    },
+    async definirFotoPerfil(original, recorte, quartos) {
+      perfilAtual.avatar = await recortarNoNavegador(original, recorte, quartos);
+      perfilAtual.avatar_original = original;
       return clonar(perfilAtual);
+    },
+    async lerAparencia() {
+      return aparencia;
+    },
+    async salvarAparencia(valor) {
+      aparencia = clonar(valor);
+    },
+    async imagemDeFundo(caminho) {
+      return caminho;
     },
     urlDeArquivo(caminho) {
       return caminho; // simulado: o caminho já é uma URL (data:/blob:)
@@ -1400,4 +1485,35 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     aoDispositivos: (f) => canal.dispositivos.ouvir(f),
   };
   return nucleo;
+}
+
+/** Recorte da foto no modo simulado (navegador): canvas → PNG. Sem canvas, devolve a original. */
+async function recortarNoNavegador(
+  original: string,
+  recorte: { x: number; y: number; w: number; h: number } | null,
+  quartos: number,
+): Promise<string> {
+  if (!recorte || typeof document === "undefined") return original;
+  try {
+    const img = new Image();
+    img.src = original;
+    await img.decode();
+    const q = ((quartos % 4) + 4) % 4;
+    const girada = document.createElement("canvas");
+    const deitado = q % 2 === 1;
+    girada.width = deitado ? img.naturalHeight : img.naturalWidth;
+    girada.height = deitado ? img.naturalWidth : img.naturalHeight;
+    const g = girada.getContext("2d");
+    if (!g) return original;
+    g.translate(girada.width / 2, girada.height / 2);
+    g.rotate((q * Math.PI) / 2);
+    g.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+    const saida = document.createElement("canvas");
+    saida.width = 256;
+    saida.height = 256;
+    saida.getContext("2d")?.drawImage(girada, recorte.x, recorte.y, recorte.w, recorte.h, 0, 0, 256, 256);
+    return saida.toDataURL("image/png");
+  } catch {
+    return original;
+  }
 }

@@ -346,6 +346,7 @@ fn rf_sco_06_perfil_serializa_com_os_campos_da_interface() {
         "id",
         "nome",
         "avatar",
+        "avatar_original",
         "nivel",
         "xp",
         "xp_nivel_atual",

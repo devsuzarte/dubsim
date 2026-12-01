@@ -209,9 +209,15 @@ impl Sessoes {
         self.view().ok_or_else(|| "Sessão não criada.".into())
     }
 
-    pub fn entrar_lan(&self, app: &Arc<App>, alvo: &str, nome: &str) -> Resultado<SessionView> {
+    pub fn entrar_lan(
+        &self,
+        app: &Arc<App>,
+        alvo: &str,
+        nome: &str,
+        espectador: bool,
+    ) -> Resultado<SessionView> {
         self.encerrar_anterior();
-        let cliente = ClienteLan::entrar(app, alvo, nome)?;
+        let cliente = ClienteLan::entrar(app, alvo, nome, espectador)?;
         let view = cliente.esperar_view(std::time::Duration::from_secs(15));
         match view {
             Some(v) => {
@@ -223,6 +229,11 @@ impl Sessoes {
                 Err("Conectou ao anfitrião, mas a sala não respondeu em 15 s. Confira se a sala ainda está aberta no outro PC e tente de novo.".into())
             }
         }
+    }
+
+    /// Se este PC está só assistindo (espectador, RF-SES-15).
+    pub fn espectador(&self) -> bool {
+        matches!(trava(&self.ativa).as_ref(), Some(Ativa::Cliente(c)) if c.espectador())
     }
 
     pub fn info_lan(&self) -> Option<InfoSalaLan> {

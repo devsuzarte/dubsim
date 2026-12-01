@@ -12,11 +12,12 @@ import { useAcao, useApp, useEventoNucleo } from "../estado/contexto";
 import { cmd, jogadoresDoModo, prepararSozinho } from "../estado/sessao";
 import { useQuadroDoRelogio } from "../estado/relogio";
 import { animarNumero, destacar, useEntradaEscalonada } from "../animacao/ganchos";
-import { Aviso, BotaoVoltar } from "../componentes/Basicos";
+import { BotaoVoltar } from "../componentes/Basicos";
 import { Icone } from "../componentes/Icone";
 import { PreviaVideo } from "../componentes/PreviaVideo";
 import type { ProgressoExportacao, ResultadoCena } from "../tipos/estudio";
 import { corDaClassificacao, corDoPersonagem, COR } from "../util/cores";
+import { tr } from "../i18n";
 
 const COMPONENTES: { chave: string; nome: string; dica: string }[] = [
   { chave: "sync", nome: "Sincronia", dica: "Quanto sua fala começou e terminou junto com a original." },
@@ -35,7 +36,7 @@ const FASES: Record<string, string> = {
 export function Resultado() {
   const app = useApp();
   const { nucleo, navegar, projeto, sessao, modo, locais, perfil, recarregarPerfil, definirSessao, definirModo } = app;
-  const { rodar, erro, setErro, ocupado } = useAcao();
+  const { rodar, erro, ocupado } = useAcao();
   const [r, setR] = useState<ResultadoCena | null>(null);
   const [exportacao, setExportacao] = useState<ProgressoExportacao | null>(null);
   const [tocando, setTocando] = useState(false);
@@ -121,12 +122,15 @@ export function Resultado() {
 
   const exportando = exportacao?.fase === "mixando" || exportacao?.fase === "codificando";
   const nomePersonagem = (id: string) => p?.characters.find((c) => c.id === id)?.name ?? id;
-  const nomeParticipante = (id: string | null) => (id ? sessao?.participants.find((x) => x.id === id)?.name ?? id : "Sem take");
+  const nomeParticipante = (id: string | null) => (id ? sessao?.participants.find((x) => x.id === id)?.name ?? id : tr("Sem take"));
   const participantes = sessao?.participants.length ?? 1;
   const prontos = sessao?.ready_for_results.length ?? 0;
   const meusNaSessao = locais.filter((j) => sessao?.participants.some((x) => x.id === j.id));
   const jaPedi = meusNaSessao.length > 0 && meusNaSessao.every((j) => sessao?.ready_for_results.includes(j.id));
   const comAmigos = participantes > 1;
+  // espectador: assiste à estreia e vê a nota quando os dubladores pedirem
+  const souEspectador =
+    !!sessao && locais.length > 0 && locais.every((j) => (sessao.spectators ?? []).some((x) => x.id === j.id));
   const emSala = modo === "lan_host" || modo === "mesmo_pc";
   const souHost = !!sessao && locais.some((j) => j.id === sessao.host);
 
@@ -207,13 +211,13 @@ export function Resultado() {
 
   const video = projeto && (
     <div ref={palco} className={`estreia__palco${maximizado ? " estreia__palco--max" : ""}`}>
-      <PreviaVideo projeto={projeto} rotuloVazio="CENA DUBLADA" className={maximizado ? "video--max" : "video--resultado"} />
+      <PreviaVideo projeto={projeto} rotuloVazio={tr("CENA DUBLADA")} className={maximizado ? "video--max" : "video--resultado"} />
       <div className="estreia__controles">
-        <button type="button" className="icone-botao icone-botao--play" aria-label={tocando ? "Pausar" : comAmigos ? "Assistir de novo para todos" : "Assistir de novo"} title={tocando ? "Pausar" : comAmigos ? "Assistir de novo (toca para todos)" : "Assistir de novo"} onClick={rever}>
+        <button type="button" className="icone-botao icone-botao--play" aria-label={tocando ? tr("Pausar") : comAmigos ? tr("Assistir de novo para todos") : tr("Assistir de novo")} title={tocando ? tr("Pausar") : comAmigos ? tr("Assistir de novo (toca para todos)") : tr("Assistir de novo")} onClick={rever}>
           <Icone nome={tocando ? "pausar" : "tocar"} />
         </button>
         <span className="topo__espaco" />
-        <button type="button" className="icone-botao" aria-label={maximizado ? "Sair da tela cheia" : "Maximizar vídeo"} title={maximizado ? "Sair da tela cheia (Esc)" : "Maximizar"} onClick={alternarMaximizado}>
+        <button type="button" className="icone-botao" aria-label={maximizado ? tr("Sair da tela cheia") : tr("Maximizar vídeo")} title={maximizado ? tr("Sair da tela cheia (Esc)") : tr("Maximizar")} onClick={alternarMaximizado}>
           <Icone nome={maximizado ? "minimizar" : "maximizar"} />
         </button>
       </div>
@@ -224,26 +228,32 @@ export function Resultado() {
     return (
       <div className="tela tela--estreia" ref={raiz}>
         <header className="topo">
-          <span className="topo__titulo">{p ? `${p.name} · Estreia` : "Estreia"}</span>
+          <span className="topo__titulo">{p ? `${p.name} · ${tr("Estreia")}` : tr("Estreia")}</span>
           <span className="topo__espaco" />
         </header>
         <main className="estreia">
           <div className="estreia__video js-entrada">{video}</div>
           <div className="estreia__rodape js-entrada">
             <p className="texto-suave" aria-live="polite">
-              {!assistiu
+              {souEspectador
+                ? tr("Você está assistindo. A nota aparece quando os dubladores pedirem ({n} de {total}).", { n: prontos, total: participantes })
+                : !assistiu
                 ? comAmigos
-                  ? "A dublagem de vocês está passando para todos."
-                  : "Sua dublagem está passando."
+                  ? tr("A dublagem de vocês está passando para todos.")
+                  : tr("Sua dublagem está passando.")
                 : comAmigos
-                  ? `${prontos} de ${participantes} querem ver a nota. Dá para rever antes.`
-                  : "Reveja quantas vezes quiser antes de ver a nota."}
+                  ? tr("{n} de {total} querem ver a nota. Dá para rever antes.", { n: prontos, total: participantes })
+                  : tr("Reveja quantas vezes quiser antes de ver a nota.")}
             </p>
-            <button type="button" className="botao botao--laranja botao--grande" onClick={() => void verResultado()} disabled={!assistiu || jaPedi || ocupado}>
-              {jaPedi ? "Esperando os outros…" : "Ver resultado"}
-            </button>
+            {souEspectador ? (
+              <span className="selo-pronto selo-pronto--assistindo">
+                <Icone nome="assistir" tamanho={14} /> {" "}{tr("Espectador")}</span>
+            ) : (
+              <button type="button" className="botao botao--laranja botao--grande" onClick={() => void verResultado()} disabled={!assistiu || jaPedi || ocupado}>
+                {jaPedi ? tr("Esperando os outros…") : tr("Ver resultado")}
+              </button>
+            )}
           </div>
-          <Aviso texto={erro} aoFechar={() => setErro(null)} />
         </main>
       </div>
     );
@@ -252,27 +262,26 @@ export function Resultado() {
   return (
     <div className="tela tela--resultado" ref={raiz}>
       <header className="topo">
-        {!emSala && <BotaoVoltar rotulo="Voltar ao início" aoClicar={() => navegar({ nome: "inicio" })} />}
-        <span className="topo__titulo">{p ? `${p.name} · Resultado` : "Resultado"}</span>
+        {!emSala && <BotaoVoltar rotulo={tr("Voltar ao início")} aoClicar={() => navegar({ nome: "inicio" })} />}
+        <span className="topo__titulo">{p ? `${p.name} · ${tr("Resultado")}` : tr("Resultado")}</span>
         <span className="topo__espaco" />
       </header>
 
       <main className="resultado">
         <section className="resultado__principal">
-          {!r && !erro && <p className="texto-suave">Calculando a nota…</p>}
+          {!r && !erro && <p className="texto-suave">{tr("Calculando a nota…")}</p>}
           {r && (
             <>
               <div className="placar js-entrada">
                 <div className="placar__nota">
-                  <span className="sobretitulo sobretitulo--suave">NOTA DA CENA</span>
+                  <span className="sobretitulo sobretitulo--suave">{tr("NOTA DA CENA")}</span>
                   <span ref={notaRef} className="placar__classificacao" style={{ color: corDaClassificacao(r.classificacao) }} aria-label={`Classificação ${r.classificacao}`}>
                     {r.classificacao}
                   </span>
                 </div>
                 <div className="placar__pontos">
                   <span className="placar__numero">
-                    <span ref={pontosRef}>{r.nota}</span> pontos
-                  </span>
+                    <span ref={pontosRef}>{r.nota}</span> {" "}{tr("pontos")}</span>
                   {perfil && <span className="texto-suave texto-pequeno">{perfil.nome}</span>}
                 </div>
               </div>
@@ -282,12 +291,12 @@ export function Resultado() {
                   const v = r.componentes[c.chave] ?? 0;
                   return (
                     <div key={c.chave} className="painel componente js-entrada">
-                      <span className="texto-suave texto-pequeno">{c.nome}</span>
+                      <span className="texto-suave texto-pequeno">{tr(c.nome)}</span>
                       <span className="componente__valor">{v}%</span>
                       <div className="barra">
                         <div className="barra__preenchida" style={{ width: `${v}%`, background: v >= 70 ? COR.ciano : COR.laranja }} />
                       </div>
-                      <span className="texto-suave texto-mini">{c.dica}</span>
+                      <span className="texto-suave texto-mini">{tr(c.dica)}</span>
                     </div>
                   );
                 })}
@@ -295,12 +304,11 @@ export function Resultado() {
 
               <section className="painel js-entrada" aria-labelledby="titulo-falas">
                 <h2 className="rotulo" id="titulo-falas">
-                  FALA POR FALA
-                </h2>
+                  {tr("FALA POR FALA")}</h2>
                 <ul className="falas-resultado">
                   {r.falas.map((f, i) => (
                     <li key={f.fala} className="falas-resultado__item">
-                      <span className="mono texto-suave">F{i + 1}</span>
+                      <span className="mono texto-suave">{tr("F")}{i + 1}</span>
                       <span className="negrito" style={{ color: corDoPersonagem(p, f.personagem) }}>
                         {nomePersonagem(f.personagem)}
                       </span>
@@ -317,14 +325,13 @@ export function Resultado() {
               {r.desafios.length > 0 && (
                 <section className="painel js-entrada" aria-labelledby="titulo-desafios">
                   <h2 className="rotulo" id="titulo-desafios">
-                    DESAFIOS
-                  </h2>
+                    {tr("DESAFIOS")}</h2>
                   <ul className="desafios">
                     {r.desafios.map((d) => (
                       <li key={d.id} className={`desafios__item${d.concluido ? " desafios__item--feito" : ""}`}>
                         <span aria-hidden="true">{d.concluido ? "✓" : "○"}</span>
                         {d.nome}
-                        <span className="sr-only">{d.concluido ? " (cumprido)" : " (não cumprido)"}</span>
+                        <span className="sr-only">{d.concluido ? tr(" (cumprido)") : tr(" (não cumprido)")}</span>
                       </li>
                     ))}
                   </ul>
@@ -332,19 +339,18 @@ export function Resultado() {
               )}
             </>
           )}
-          <Aviso texto={erro} aoFechar={() => setErro(null)} />
         </section>
 
         <aside className="resultado__lateral">
           {video}
           <button type="button" className="botao botao--laranja botao--grande" onClick={salvarVideo} disabled={!p?.video}>
             <Icone nome={exportando ? "fechar" : "salvar"} tamanho={18} />
-            {exportando ? "Cancelar" : "Salvar vídeo"}
+            {exportando ? tr("Cancelar") : tr("Salvar vídeo")}
           </button>
           {exportacao && (
             <div className="painel progresso-exportacao" role="status" aria-live="polite">
               <div className="progresso-exportacao__topo">
-                <span>{FASES[exportacao.fase] ?? exportacao.fase}</span>
+                <span>{tr(FASES[exportacao.fase] ?? exportacao.fase)}</span>
                 {exportando && <span className="mono">{Math.round(exportacao.fracao * 100)}%</span>}
               </div>
               <div className="barra">
@@ -354,27 +360,23 @@ export function Resultado() {
               {exportacao.mensagem && <span className="texto-erro texto-mini">{exportacao.mensagem}</span>}
             </div>
           )}
-          <span className="texto-suave texto-mini">Salva só o vídeo final (MP4) com as vozes de vocês.</span>
+          <span className="texto-suave texto-mini">{tr("Salva só o vídeo final (MP4) com as vozes de vocês.")}</span>
           {emSala ? (
             <>
               <button type="button" className="botao botao--contorno botao--alto" onClick={() => void voltarAoLobby()} disabled={ocupado}>
-                Voltar ao lobby
-              </button>
-              {modo === "lan_host" && !souHost && sessao?.state === "results" && (
-                <span className="texto-suave texto-mini">O anfitrião abre a próxima rodada; você volta para a sala junto.</span>
+                {tr("Voltar ao lobby")}</button>
+              {modo === "lan_host" && !souHost && sessao?.state === "results" && !souEspectador && (
+                <span className="texto-suave texto-mini">{tr("O anfitrião abre a próxima rodada; você volta para a sala junto.")}</span>
               )}
               <button type="button" className="botao botao--fantasma botao--alto" onClick={() => void sairDaSala()} disabled={ocupado}>
-                Sair da sala
-              </button>
+                {tr("Sair da sala")}</button>
             </>
           ) : (
             <>
               <button type="button" className="botao botao--contorno botao--alto" onClick={() => void dublarDeNovo()} disabled={!p || ocupado}>
-                Dublar de novo
-              </button>
+                {tr("Dublar de novo")}</button>
               <button type="button" className="botao botao--fantasma botao--alto" onClick={() => navegar({ nome: "inicio" })}>
-                Voltar ao início
-              </button>
+                {tr("Voltar ao início")}</button>
             </>
           )}
         </aside>

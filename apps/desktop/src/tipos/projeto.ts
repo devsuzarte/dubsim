@@ -189,4 +189,6 @@ export interface ProjetoResumo {
   /** código da cena (o mesmo depois de editada) e revisão do conteúdo */
   cena_id?: string;
   versao?: string;
+  /** capa (caminho no PC): a escolhida ou o primeiro quadro do vídeo */
+  capa?: string | null;
 }

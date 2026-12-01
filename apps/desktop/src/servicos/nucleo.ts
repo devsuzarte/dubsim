@@ -21,6 +21,14 @@ import type {
 } from "../tipos/estudio";
 
 /** Comando de sessão do núcleo (`dubsim_session::Command`), JSON com `type` em snake_case. */
+/** Recorte em pixels da imagem já girada. */
+export interface Recorte {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export type ComandoSessao = { type: string } & Record<string, unknown>;
 
 export type Cancelar = () => void;
@@ -40,6 +48,8 @@ export interface Nucleo {
   removerDaBiblioteca(pasta: string): Promise<void>;
   /** Muda o nome da cena na biblioteca. */
   renomearCena(pasta: string, nome: string): Promise<void>;
+  /** Capa da cena (imagem até 10 MB); null volta ao primeiro quadro do vídeo. */
+  definirCapa(pasta: string, imagem: string | null): Promise<void>;
   /** Faixa de áudio extra (instrumental, música) a partir de um arquivo (RF-EDT-19). */
   importarAudio(caminho: string): Promise<ProjetoAberto>;
   /** Gera o pacote .dub do projeto aberto (RF-PRJ-09); sem gravações por padrão. */
@@ -67,7 +77,8 @@ export interface Nucleo {
 
   // Sessão (single player, mesmo PC e LAN passam pelo núcleo de sessão)
   iniciarSessao(modo: ModoSessao, jogadores: JogadorLocal[]): Promise<SessionView>;
-  entrarSalaLan(codigoOuEndereco: string, nome: string): Promise<SessionView>;
+  /** `espectador`: só assiste (dublagem, estreia e nota), sem dublar. */
+  entrarSalaLan(codigoOuEndereco: string, nome: string, espectador?: boolean): Promise<SessionView>;
   infoSalaLan(): Promise<InfoSalaLan | null>;
   /** Sala (participante): pede a cena ao anfitrião; o progresso vem na sessão (scene_status). */
   baixarCena(): Promise<void>;
@@ -102,8 +113,14 @@ export interface Nucleo {
   criarPerfil(nome: string): Promise<Perfil>;
   escolherPerfil(id: string): Promise<Perfil>;
   renomearPerfil(nome: string): Promise<Perfil>;
-  /** Foto do perfil (PNG/JPG/WEBP/GIF até 4 MB); null tira a foto. */
-  definirFotoPerfil(caminho: string | null): Promise<Perfil>;
+  /** Foto do perfil, passo 1: copia a imagem (PNG/JPG/WEBP/GIF até 10 MB) e devolve a cópia. */
+  prepararFoto(caminho: string): Promise<string>;
+  /** Passo 2: gira (quartos de volta) e recorta a cópia; GIF continua animado. */
+  definirFotoPerfil(original: string, recorte: Recorte | null, quartos: number): Promise<Perfil>;
+  /** Personalização (JSON guardado como está) e imagem de fundo (copiada, até 10 MB). */
+  lerAparencia(): Promise<unknown>;
+  salvarAparencia(valor: unknown): Promise<void>;
+  imagemDeFundo(caminho: string): Promise<string>;
   /** URL para mostrar um arquivo local (foto do perfil) no app. */
   urlDeArquivo(caminho: string): string;
 
@@ -136,6 +153,7 @@ export const COMANDOS = {
   exportarPacote: "pacote_exportar",
   removerDaBiblioteca: "biblioteca_remover",
   renomearCena: "biblioteca_renomear",
+  definirCapa: "biblioteca_capa",
   importarAudio: "midia_importar_audio",
   firewallLiberado: "lan_firewall_estado",
   baixarCena: "sala_baixar_cena",
@@ -172,6 +190,10 @@ export const COMANDOS = {
   escolherPerfil: "perfil_escolher",
   renomearPerfil: "perfil_renomear",
   definirFotoPerfil: "perfil_foto",
+  prepararFoto: "perfil_foto_preparar",
+  lerAparencia: "aparencia_ler",
+  salvarAparencia: "aparencia_salvar",
+  imagemDeFundo: "aparencia_imagem_fundo",
 } as const;
 
 /** Nomes dos eventos Tauri emitidos pelo Rust. */
@@ -205,6 +227,7 @@ export function criarNucleoTauri(
     exportarPacote: (destino, incluirGravacoes) => invoke(c.exportarPacote, { destino, incluirGravacoes }),
     removerDaBiblioteca: (pasta) => invoke(c.removerDaBiblioteca, { pasta }),
     renomearCena: (pasta, nome) => invoke(c.renomearCena, { pasta, nome }),
+    definirCapa: (pasta, imagem) => invoke(c.definirCapa, { pasta, imagem }),
     importarAudio: (caminho) => invoke(c.importarAudio, { caminho }),
     firewallLiberado: () => invoke(c.firewallLiberado),
     baixarCena: () => invoke(c.baixarCena),
@@ -227,7 +250,8 @@ export function criarNucleoTauri(
     escolherEntrada: (participante, entradaId) => invoke(c.escolherEntrada, { participante, entradaId }),
     escolherSaida: (saidaId) => invoke(c.escolherSaida, { saidaId }),
     iniciarSessao: (modo, jogadores) => invoke(c.iniciarSessao, { modo, jogadores }),
-    entrarSalaLan: (codigoOuEndereco, nome) => invoke(c.entrarSalaLan, { codigoOuEndereco, nome }),
+    entrarSalaLan: (codigoOuEndereco, nome, espectador = false) =>
+      invoke(c.entrarSalaLan, { codigoOuEndereco, nome, espectador }),
     infoSalaLan: () => invoke(c.infoSalaLan),
     comandoSessao: (participante, comando) => invoke(c.comandoSessao, { participante, comando }),
     iniciarGravacao: (participante, fala, ouvirOriginal = true) =>
@@ -242,7 +266,11 @@ export function criarNucleoTauri(
     criarPerfil: (nome) => invoke(c.criarPerfil, { nome }),
     escolherPerfil: (id) => invoke(c.escolherPerfil, { id }),
     renomearPerfil: (nome) => invoke(c.renomearPerfil, { nome }),
-    definirFotoPerfil: (caminho) => invoke(c.definirFotoPerfil, { caminho }),
+    definirFotoPerfil: (original, recorte, quartos) => invoke(c.definirFotoPerfil, { original, recorte, quartos }),
+    prepararFoto: (caminho) => invoke(c.prepararFoto, { caminho }),
+    lerAparencia: () => invoke(c.lerAparencia),
+    salvarAparencia: (valor) => invoke(c.salvarAparencia, { valor }),
+    imagemDeFundo: (caminho) => invoke(c.imagemDeFundo, { caminho }),
     urlDeArquivo: (caminho) => converterCaminho(caminho),
     ...dialogos,
     aoRelogio: (f) => ouvir(EVENTOS.relogio, f),

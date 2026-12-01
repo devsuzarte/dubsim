@@ -1,5 +1,9 @@
 // Raiz da interface: núcleo (Tauri ou simulado), estado de apresentação e troca de telas.
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Toaster } from "sonner";
+import { ProvedorAparencia } from "./estado/aparencia";
+import { Icone } from "./componentes/Icone";
+import { aoMudarIdioma, idiomaAtual } from "./i18n";
 import { ProvedorApp, useApp, type Tela } from "./estado/contexto";
 import { criarInstancia, type InstanciaNucleo } from "./servicos/instancia";
 import type { ProjetoAberto } from "./tipos/projeto";
@@ -14,6 +18,49 @@ import { Resultado } from "./telas/Resultado";
 
 function chaveDaTela(t: Tela): string {
   return t.nome === "sala" ? `sala-${t.aba}` : t.nome;
+}
+
+/** Remonta as telas quando o idioma muda (os textos vêm de `t()`). */
+function useIdioma() {
+  const [i, setI] = useState(idiomaAtual);
+  useEffect(() => aoMudarIdioma(setI), []);
+  return i;
+}
+
+function ComAparencia() {
+  const { nucleo, perfil } = useApp();
+  const idioma = useIdioma();
+  return (
+    <ProvedorAparencia nucleo={nucleo} perfilId={perfil?.id}>
+      <Telas key={idioma} />
+      <Toaster
+        position="top-right"
+        offset={20}
+        visibleToasts={4}
+        closeButton
+        toastOptions={{
+          unstyled: true,
+          classNames: {
+            toast: "toast",
+            title: "toast__titulo",
+            description: "toast__descricao",
+            icon: "toast__icone",
+            closeButton: "toast__fechar",
+            success: "toast--sucesso",
+            warning: "toast--aviso",
+            error: "toast--erro",
+            info: "toast--info",
+          },
+        }}
+        icons={{
+          success: <Icone nome="feito" tamanho={20} />,
+          warning: <Icone nome="alerta" tamanho={20} />,
+          error: <Icone nome="erro" tamanho={20} />,
+          info: <Icone nome="info" tamanho={20} />,
+        }}
+      />
+    </ProvedorAparencia>
+  );
 }
 
 function Telas() {
@@ -44,7 +91,7 @@ export function App({ instancia, telaInicial, projetoInicial }: Props) {
   const inst = useMemo(() => instancia ?? criarInstancia(), [instancia]);
   return (
     <ProvedorApp nucleo={inst.nucleo} simulado={inst.simulado} telaInicial={telaInicial} projetoInicial={projetoInicial}>
-      <Telas />
+      <ComAparencia />
     </ProvedorApp>
   );
 }

@@ -425,3 +425,60 @@ fn rf_lan_15_indicar_cena() {
     let r = rejected(&mut host, ANA, mesma);
     assert_eq!(r.code, RejectionCode::AlreadyCurrentScene);
 }
+
+fn assistir(quem: &str, nome: &str) -> Command {
+    Command::Watch {
+        participant: p(quem),
+        name: nome.into(),
+        protocol_version: dubsim_session::PROTOCOL_VERSION,
+    }
+}
+
+#[test]
+fn rf_ses_15_espectador_entra_em_qualquer_fase_e_so_assiste() {
+    let mut host = two_players_in(SessionState::Recording);
+    let ev = ok(&mut host, "eva", assistir("eva", "Eva"));
+    assert_eq!(ev.len(), 1);
+    let v = host.view();
+    assert_eq!(v.spectators.len(), 1);
+    assert!(
+        v.participants.iter().all(|x| x.id != p("eva")),
+        "não vira participante"
+    );
+    // não dubla, não pega personagem, não pede nota
+    let r = rejected(&mut host, "eva", Command::FinishRecording);
+    assert_eq!(r.code, dubsim_session::RejectionCode::SpectatorOnly);
+    let r = rejected(&mut host, "eva", claim("capita"));
+    assert_eq!(r.code, dubsim_session::RejectionCode::SpectatorOnly);
+    // entrar de novo é recusado
+    let r = rejected(&mut host, "eva", assistir("eva", "Eva"));
+    assert_eq!(r.code, dubsim_session::RejectionCode::AlreadyJoined);
+    // sai sem mexer na rodada
+    let antes = host.view().assignments.clone();
+    ok(&mut host, "eva", Command::Leave);
+    let v = host.view();
+    assert!(v.spectators.is_empty());
+    assert_eq!(v.assignments, antes);
+}
+
+#[test]
+fn rf_ses_15_espectador_nao_segura_a_nota_nem_a_gravacao() {
+    let mut host = two_players_in(SessionState::CharacterSelection);
+    ok(&mut host, "eva", assistir("eva", "Eva"));
+    // "todos prontos" e "todos pediram a nota" contam só quem dubla
+    let v = host.view();
+    assert!(!v.scene_status.contains_key(&p("eva")));
+    host = two_players_in(SessionState::Review);
+    ok(&mut host, "eva", assistir("eva", "Eva"));
+    ok(&mut host, HOST, Command::ReadyForResults);
+    ok(&mut host, ANA, Command::ReadyForResults);
+    assert_eq!(host.view().state, SessionState::Results);
+    assert_eq!(
+        host.view().spectators.len(),
+        1,
+        "continua assistindo a nota"
+    );
+    // o host pode remover o espectador
+    ok(&mut host, HOST, Command::Kick { target: p("eva") });
+    assert!(host.view().spectators.is_empty());
+}

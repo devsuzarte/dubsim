@@ -15,7 +15,10 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as KE, type PointerEvent as PE } from "react";
 import { useAcao, useApp } from "../estado/contexto";
 import { relogioDe, useQuadroDoRelogio } from "../estado/relogio";
-import { Aviso, BotaoVoltar } from "../componentes/Basicos";
+import { BotaoVoltar } from "../componentes/Basicos";
+import { avisar, notificar } from "../util/notificar";
+import { toast } from "sonner";
+import { tr, trn } from "../i18n";
 import { Icone, type NomeIcone } from "../componentes/Icone";
 import { Modal } from "../componentes/Modal";
 import { PreviaVideo } from "../componentes/PreviaVideo";
@@ -56,13 +59,16 @@ export function Editor() {
   const app = useApp();
   const { nucleo, navegar, definirProjeto } = app;
   const aberto = app.projeto;
-  const { rodar, erro, setErro } = useAcao();
+  const { rodar } = useAcao();
   const [ferramenta, setFerramenta] = useState<Ferramenta>("selecionar");
   const [selecao, setSelecao] = useState<Selecao>(null);
   const [intervalo, setIntervalo] = useState<Intervalo | null>(null);
   const [zoom, setZoom] = useState(1);
   const [tocando, setTocando] = useState(false);
-  const [aviso, setAviso] = useState<string | null>(null);
+  // mensagens do editor viram toasts (canto superior direito)
+  const setAviso = (texto: string | null) => {
+    if (texto) avisar.aviso(texto);
+  };
   const [popup, setPopup] = useState<Popup>(null);
   const [nomePersonagem, setNomePersonagem] = useState("");
   const [renomeando, setRenomeando] = useState<{ id: string; nome: string } | null>(null);
@@ -101,7 +107,6 @@ export function Editor() {
 
   const editar = useCallback(
     async (e: Edicao): Promise<boolean> => {
-      setAviso(null);
       const r = await rodar(() => nucleo.aplicarEdicao(e));
       if (r) definirProjeto(r);
       return !!r;
@@ -110,7 +115,6 @@ export function Editor() {
   );
   const editarProjeto = useCallback(
     async (e: Edicao) => {
-      setAviso(null);
       const r = await rodar(() => nucleo.aplicarEdicao(e));
       if (r) definirProjeto(r);
       return r ?? null;
@@ -154,7 +158,7 @@ export function Editor() {
     const r = await rodar(() => nucleo.salvarProjeto());
     if (r) {
       definirProjeto(r);
-      setAviso("Edição salva.");
+      avisar.sucesso(tr("Edição salva"), tr("O projeto foi gravado na pasta da cena."));
     }
   }, [nucleo, rodar, definirProjeto]);
 
@@ -168,11 +172,11 @@ export function Editor() {
     const k =
       selecao?.tipo === "clipe" ? camada?.clips.find((x) => x.id === selecao.clipe) : camada?.clips.find(dentro);
     if (!camada || !k) {
-      setAviso("Selecione um clipe (ou uma camada) para dividir no cursor.");
+      avisar.aviso(tr("Nada selecionado"), tr("Selecione um clipe (ou uma camada) para dividir no cursor."));
       return;
     }
     if (!dentro(k)) {
-      setAviso(`O cursor (${mmss(at)}) não está sobre o clipe selecionado.`);
+      avisar.aviso(tr("Fora do clipe"), tr("O cursor ({tempo}) não está sobre o clipe selecionado.", { tempo: mmss(at) }));
       return;
     }
     void editar({ type: "split_clip", layer: camada.id, clip: k.id, at_ms: at });
@@ -180,7 +184,7 @@ export function Editor() {
 
   const excluir = useCallback(async () => {
     if (!selecao) {
-      setAviso("Selecione um clipe, uma camada ou uma fala para excluir.");
+      avisar.aviso(tr("Nada selecionado"), tr("Selecione um clipe, uma camada ou uma fala para excluir."));
       return;
     }
     let ok = false;
@@ -213,7 +217,6 @@ export function Editor() {
     (alvo: Alvo, ms: number) => {
       if (!aberto) return;
       const p = aberto.projeto;
-      setAviso(null);
       if (alvo.tipo === "personagem") {
         // faixa F: renomear e excluir ficam no popup "Personagens"
         if (ferramenta === "editar" || ferramenta === "excluir") setPopup("personagem");
@@ -227,7 +230,7 @@ export function Editor() {
         case "cortar":
           if (alvo.tipo === "clipe") void editar({ type: "split_clip", layer: alvo.camada, clip: alvo.clipe, at_ms: ms });
           else if (alvo.tipo === "fala") void editar({ type: "split_line", line: alvo.fala, at_ms: ms });
-          else setAviso("Com a tesoura, clique sobre um clipe ou uma fala para cortar ali.");
+          else avisar.aviso(tr("Clique num clipe"), tr("Com a tesoura, clique sobre um clipe ou uma fala para cortar ali."));
           return;
         case "excluir":
           if (alvo.tipo === "clipe") void editar({ type: "delete_clip", layer: alvo.camada, clip: alvo.clipe });
@@ -239,7 +242,7 @@ export function Editor() {
         case "efeito":
         case "editar":
           if (alvo.tipo === "fala" && ferramenta !== "editar") {
-            setAviso("Volume e efeitos valem para clipes e camadas de áudio; para a fala use Editar (P).");
+            avisar.aviso(tr("Só para áudio"), tr("Volume e efeitos valem para clipes e camadas de áudio; para a fala use Editar (P)."));
             return;
           }
           setSelecao(sel);
@@ -266,7 +269,7 @@ export function Editor() {
         }
         return { camada: faixa.camada, personagem: faixa.personagem, inicio: t, fim: t, pendente: true };
       });
-      if (!faixa.camada && !faixa.personagem) setAviso("Marque a fala sobre o A0 (áudio original) ou numa faixa F de personagem.");
+      if (!faixa.camada && !faixa.personagem) avisar.aviso(tr("Faixa errada"), tr("Marque a fala sobre o A0 (áudio original) ou numa faixa F de personagem."));
     },
     [],
   );
@@ -417,7 +420,7 @@ export function Editor() {
   }
 
   async function novaCamadaDaFonte(fonte: string, nome: string) {
-    if (await editar({ type: "add_layer_from_source", source: fonte, name: nome })) setAviso(`Camada nova com «${nome}» embaixo das outras.`);
+    if (await editar({ type: "add_layer_from_source", source: fonte, name: nome })) avisar.sucesso(tr("Camada criada"), tr("Camada nova com «{nome}» embaixo das outras.", { nome }));
   }
 
   async function excluirFonte(fonte: string) {
@@ -446,13 +449,18 @@ export function Editor() {
   async function adicionarFaixaDeAudio() {
     const caminho = await rodar(() => nucleo.escolherArquivoAudio());
     if (!caminho) return;
-    setAviso("Lendo o áudio…");
+    notificar({ tom: "info", titulo: tr("Lendo o áudio…"), id: "importar-audio", duracao: 60_000 });
     const r = await rodar(() => nucleo.importarAudio(caminho));
     if (r) {
       definirProjeto(r);
       setPopup(null);
-      setAviso(`Faixa «${caminho.split(/[\\/]/).pop()}» adicionada embaixo das outras.`);
-    } else setAviso(null);
+      notificar({
+        tom: "sucesso",
+        id: "importar-audio",
+        titulo: tr("Faixa adicionada"),
+        descricao: tr("«{nome}» entrou embaixo das outras camadas.", { nome: caminho.split(/[\\/]/).pop() ?? "" }),
+      });
+    } else toast.dismiss("importar-audio");
   }
 
   async function exportarPacote() {
@@ -464,7 +472,7 @@ export function Editor() {
     });
     if (ok) {
       setPopup(null);
-      setAviso(`Pacote salvo em ${destino}.`);
+      avisar.sucesso(tr("Pacote salvo"), destino);
     }
   }
 
@@ -473,22 +481,21 @@ export function Editor() {
     if (!destino) return;
     await rodar(() => (extensao === "mp4" ? nucleo.exportarMp4(destino) : nucleo.exportarWav(destino)));
     setPopup(null);
-    setAviso(`Exportando para ${destino}…`);
+    avisar.info(tr("Exportando…"), destino);
   }
 
   if (!aberto) {
     return (
       <div className="tela tela--vazia">
         <header className="topo">
-          <BotaoVoltar rotulo="Voltar ao início" aoClicar={() => navegar({ nome: "inicio" })} />
-          <span className="topo__titulo">Editor</span>
+          <BotaoVoltar rotulo={tr("Voltar ao início")} aoClicar={() => navegar({ nome: "inicio" })} />
+          <span className="topo__titulo">{tr("Editor")}</span>
         </header>
         <main className="vazio">
-          <h1 className="titulo-secao">Nenhum projeto aberto</h1>
-          <p className="texto-suave">Escolha uma cena na biblioteca ou importe um vídeo MP4 na tela inicial.</p>
+          <h1 className="titulo-secao">{tr("Nenhum projeto aberto")}</h1>
+          <p className="texto-suave">{tr("Escolha uma cena na biblioteca ou importe um vídeo MP4 na tela inicial.")}</p>
           <button type="button" className="botao botao--laranja" onClick={() => navegar({ nome: "inicio" })}>
-            Ir para o início
-          </button>
+            {tr("Ir para o início")}</button>
         </main>
       </div>
     );
@@ -507,16 +514,16 @@ export function Editor() {
   return (
     <div className="tela tela--editor" style={{ ["--altura-faixas" as string]: `${alturaFaixas}px` }}>
       <header className="topo topo--editor">
-        <BotaoVoltar rotulo="Voltar ao início" aoClicar={() => navegar({ nome: "inicio" })} />
+        <BotaoVoltar rotulo={tr("Voltar ao início")} aoClicar={() => navegar({ nome: "inicio" })} />
         {titulo === null ? (
-          <button type="button" className="topo__titulo topo__titulo--editavel" aria-label={`Nome do projeto: ${p.name} (clique para mudar)`} title="Clique para mudar o nome" onClick={() => setTitulo(p.name)}>
+          <button type="button" className="topo__titulo topo__titulo--editavel" aria-label={`Nome do projeto: ${p.name} (clique para mudar)`} title={tr("Clique para mudar o nome")} onClick={() => setTitulo(p.name)}>
             {p.name}
-            {aberto.alterado && <span className="topo__nao-salvo"> · não salvo</span>}
+            {aberto.alterado && <span className="topo__nao-salvo"> {" "}{tr("· não salvo")}</span>}
           </button>
         ) : (
           <input
             className="entrada topo__titulo-entrada"
-            aria-label="Nome do projeto"
+            aria-label={tr("Nome do projeto")}
             value={titulo}
             autoFocus
             onChange={(e) => setTitulo(e.target.value)}
@@ -528,19 +535,17 @@ export function Editor() {
           />
         )}
         <span className="topo__espaco" />
-        <button type="button" className="icone-botao" aria-label="Exportar" title="Exportar (.dub, MP4, WAV)" onClick={() => setPopup("exportar")}>
+        <button type="button" className="icone-botao" aria-label={tr("Exportar")} title={tr("Exportar (.dub, MP4, WAV)")} onClick={() => setPopup("exportar")}>
           <Icone nome="baixar" tamanho={18} />
         </button>
         <button type="button" className="botao botao--laranja botao--pequeno" onClick={salvar} aria-keyshortcuts="Control+S">
           <Icone nome="salvar" tamanho={16} />
-          Salvar edição
-        </button>
+          {tr("Salvar edição")}</button>
       </header>
 
-      <section className="editor__video" aria-label="Vídeo">
-        <PreviaVideo projeto={aberto} rotuloVazio="VÍDEO PRINCIPAL" className="video--editor" />
+      <section className="editor__video" aria-label={tr("Vídeo")}>
+        <PreviaVideo projeto={aberto} rotuloVazio={tr("VÍDEO PRINCIPAL")} className="video--editor" />
         <div className="editor__avisos">
-          <Aviso texto={erro ?? aviso} aoFechar={() => (erro ? setErro(null) : setAviso(null))} />
         </div>
       </section>
 
@@ -548,7 +553,7 @@ export function Editor() {
         className="divisoria"
         role="separator"
         aria-orientation="horizontal"
-        aria-label="Altura das faixas (arraste ou use as setas)"
+        aria-label={tr("Altura das faixas (arraste ou use as setas)")}
         aria-valuenow={alturaFaixas}
         aria-valuemin={FAIXAS_MIN}
         tabIndex={0}
@@ -560,7 +565,7 @@ export function Editor() {
         <span className="divisoria__alca" aria-hidden="true" />
       </div>
 
-      <div className="barra-faixas" role="toolbar" aria-label="Ferramentas">
+      <div className="barra-faixas" role="toolbar" aria-label={tr("Ferramentas")}>
         <div className="barra-faixas__grupo">
           {FERRAMENTAS.map((t) => {
             const ativa = t.modo && ferramenta === t.id;
@@ -570,8 +575,8 @@ export function Editor() {
                 type="button"
                 className={`icone-botao${ativa ? " icone-botao--ativo" : ""}`}
                 aria-pressed={t.modo ? ativa : undefined}
-                aria-label={`${t.nome} (${t.tecla})`}
-                title={`${t.nome} (${t.tecla})`}
+                aria-label={`${tr(t.nome)} (${t.tecla})`}
+                title={`${tr(t.nome)} (${t.tecla})`}
                 aria-keyshortcuts={t.tecla === "Del" ? "Delete" : t.tecla}
                 onClick={() => {
                   if (t.id === "dividir") dividirNoCursor();
@@ -584,51 +589,51 @@ export function Editor() {
             );
           })}
           <span className="barra-faixas__sep" aria-hidden="true" />
-          <button type="button" className="icone-botao" aria-label="Personagens" title="Personagens (criar, renomear, excluir)" onClick={() => setPopup("personagem")}>
+          <button type="button" className="icone-botao" aria-label={tr("Personagens")} title={tr("Personagens (criar, renomear, excluir)")} onClick={() => setPopup("personagem")}>
             <Icone nome="novo-personagem" tamanho={18} />
           </button>
-          <button type="button" className="icone-botao" aria-label="Adicionar faixa de áudio" title="Adicionar faixa de áudio (instrumental, música, efeito)" onClick={() => void adicionarFaixaDeAudio()}>
+          <button type="button" className="icone-botao" aria-label={tr("Adicionar faixa de áudio")} title={tr("Adicionar faixa de áudio (instrumental, música, efeito)")} onClick={() => void adicionarFaixaDeAudio()}>
             <Icone nome="musica" tamanho={18} />
           </button>
-          <button type="button" className="icone-botao" aria-label="Mídia do projeto" title="Mídia do projeto" onClick={() => setPopup("midia")}>
+          <button type="button" className="icone-botao" aria-label={tr("Mídia do projeto")} title={tr("Mídia do projeto")} onClick={() => setPopup("midia")}>
             <Icone nome="midia" tamanho={18} />
           </button>
         </div>
 
         <div className="barra-faixas__grupo">
-          <button type="button" className="icone-botao" aria-label="Diminuir zoom" title="Diminuir zoom (Alt + roda)" onClick={() => mudarZoom(1 / 1.5)}>
+          <button type="button" className="icone-botao" aria-label={tr("Diminuir zoom")} title={tr("Diminuir zoom (Alt + roda)")} onClick={() => mudarZoom(1 / 1.5)}>
             <Icone nome="zoom-menos" tamanho={18} />
           </button>
           <span className="mono texto-pequeno barra-faixas__zoom" aria-live="polite">
             {Math.round(zoom * 100)}%
           </span>
-          <button type="button" className="icone-botao" aria-label="Aumentar zoom" title="Aumentar zoom (Alt + roda)" onClick={() => mudarZoom(1.5)}>
+          <button type="button" className="icone-botao" aria-label={tr("Aumentar zoom")} title={tr("Aumentar zoom (Alt + roda)")} onClick={() => mudarZoom(1.5)}>
             <Icone nome="zoom-mais" tamanho={18} />
           </button>
           <span className="barra-faixas__sep" aria-hidden="true" />
-          <button type="button" className="icone-botao" aria-label="Desfazer" title="Desfazer (Ctrl+Z)" onClick={desfazer} disabled={!aberto.pode_desfazer}>
+          <button type="button" className="icone-botao" aria-label={tr("Desfazer")} title={tr("Desfazer (Ctrl+Z)")} onClick={desfazer} disabled={!aberto.pode_desfazer}>
             <Icone nome="desfazer" tamanho={18} />
           </button>
-          <button type="button" className="icone-botao" aria-label="Refazer" title="Refazer (Ctrl+Y)" onClick={refazer} disabled={!aberto.pode_refazer}>
+          <button type="button" className="icone-botao" aria-label={tr("Refazer")} title={tr("Refazer (Ctrl+Y)")} onClick={refazer} disabled={!aberto.pode_refazer}>
             <Icone nome="refazer" tamanho={18} />
           </button>
         </div>
 
         <div className="barra-faixas__grupo barra-faixas__transporte">
-          <button type="button" className="icone-botao" aria-label="Voltar 10 segundos" title="Voltar 10 s (J)" onClick={() => pular(-10_000)}>
+          <button type="button" className="icone-botao" aria-label={tr("Voltar 10 segundos")} title={tr("Voltar 10 s (J)")} onClick={() => pular(-10_000)}>
             <Icone nome="voltar-10" tamanho={18} />
           </button>
           <button
             type="button"
             className="icone-botao icone-botao--play"
-            aria-label={tocando ? "Pausar" : "Tocar"}
-            title={tocando ? "Pausar (Espaço)" : "Tocar (Espaço)"}
+            aria-label={tocando ? tr("Pausar") : tr("Tocar")}
+            title={tocando ? tr("Pausar (Espaço)") : tr("Tocar (Espaço)")}
             aria-keyshortcuts="Space"
             onClick={tocarPausar}
           >
             <Icone nome={tocando ? "pausar" : "tocar"} tamanho={18} />
           </button>
-          <button type="button" className="icone-botao" aria-label="Avançar 10 segundos" title="Avançar 10 s (L)" onClick={() => pular(10_000)}>
+          <button type="button" className="icone-botao" aria-label={tr("Avançar 10 segundos")} title={tr("Avançar 10 s (L)")} onClick={() => pular(10_000)}>
             <Icone nome="avancar-10" tamanho={18} />
           </button>
           <span className="mono barra-faixas__tempo">
@@ -673,7 +678,7 @@ export function Editor() {
         />
       </Modal>
 
-      <Modal titulo="Nova fala" aberto={popup === "nova-fala" && !!intervalo} aoFechar={() => setPopup(null)} largura="estreita">
+      <Modal titulo={tr("Nova fala")} aberto={popup === "nova-fala" && !!intervalo} aoFechar={() => setPopup(null)} largura="estreita">
         <form
           className="form-inline"
           onSubmit={(e) => {
@@ -685,39 +690,37 @@ export function Editor() {
             {intervalo ? `${codigoDeTempo(intervalo.inicio, fps)} – ${codigoDeTempo(intervalo.fim, fps)}` : ""}
           </span>
           <label className="campo">
-            <span className="campo__rotulo">Personagem</span>
+            <span className="campo__rotulo">{tr("Personagem")}</span>
             <select className="selecao" value={novaFala.personagem} onChange={(e) => setNovaFala({ ...novaFala, personagem: e.target.value })}>
               {p.characters.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
               ))}
-              <option value="__novo__">+ Novo personagem…</option>
+              <option value="__novo__">{tr("+ Novo personagem…")}</option>
             </select>
           </label>
           {novaFala.personagem === "__novo__" && (
             <label className="campo">
-              <span className="campo__rotulo">Nome do novo personagem</span>
-              <input className="entrada" value={novaFala.nomeNovo} placeholder="Ex.: Ogro" onChange={(e) => setNovaFala({ ...novaFala, nomeNovo: e.target.value })} />
+              <span className="campo__rotulo">{tr("Nome do novo personagem")}</span>
+              <input className="entrada" value={novaFala.nomeNovo} placeholder={tr("Ex.: Ogro")} onChange={(e) => setNovaFala({ ...novaFala, nomeNovo: e.target.value })} />
             </label>
           )}
           <label className="campo">
-            <span className="campo__rotulo">Texto da fala (opcional)</span>
-            <input className="entrada" value={novaFala.texto} autoFocus placeholder="O que o personagem diz" onChange={(e) => setNovaFala({ ...novaFala, texto: e.target.value })} />
+            <span className="campo__rotulo">{tr("Texto da fala (opcional)")}</span>
+            <input className="entrada" value={novaFala.texto} autoFocus placeholder={tr("O que o personagem diz")} onChange={(e) => setNovaFala({ ...novaFala, texto: e.target.value })} />
           </label>
           <div className="linha-botoes">
             <button type="submit" className="botao botao--laranja botao--pequeno" disabled={novaFala.personagem === "__novo__" && !novaFala.nomeNovo.trim()}>
-              Confirmar fala (Enter)
-            </button>
+              {tr("Confirmar fala (Enter)")}</button>
             <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => setPopup(null)}>
-              Ajustar o trecho
-            </button>
+              {tr("Ajustar o trecho")}</button>
           </div>
         </form>
       </Modal>
 
       <Modal
-        titulo="Personagens"
+        titulo={tr("Personagens")}
         aberto={popup === "personagem"}
         aoFechar={() => {
           setPopup(null);
@@ -727,7 +730,7 @@ export function Editor() {
         largura="estreita"
       >
         {p.characters.length > 0 && (
-          <ul className="personagens" aria-label="Personagens da cena">
+          <ul className="personagens" aria-label={tr("Personagens da cena")}>
             {p.characters.map((c) => {
               const falas = p.lines.filter((l) => l.character === c.id).length;
               const cor = corDoPersonagem(p, c.id);
@@ -745,12 +748,12 @@ export function Editor() {
                     >
                       <input
                         className="entrada"
-                        aria-label={`Novo nome de ${c.name}`}
+                        aria-label={tr("Novo nome de {nome}", { nome: c.name })}
                         value={renomeando.nome}
                         onChange={(e) => setRenomeando({ id: c.id, nome: e.target.value })}
                         autoFocus
                       />
-                      <button type="submit" className="icone-botao" aria-label="Confirmar nome" title="Confirmar">
+                      <button type="submit" className="icone-botao" aria-label={tr("Confirmar nome")} title={tr("Confirmar")}>
                         <Icone nome="feito" tamanho={16} />
                       </button>
                     </form>
@@ -762,10 +765,10 @@ export function Editor() {
                   )}
                   {!editando && excluindo !== c.id && (
                     <>
-                      <button type="button" className="icone-botao" aria-label={`Renomear ${c.name}`} title="Renomear" onClick={() => setRenomeando({ id: c.id, nome: c.name })}>
+                      <button type="button" className="icone-botao" aria-label={`Renomear ${c.name}`} title={tr("Renomear")} onClick={() => setRenomeando({ id: c.id, nome: c.name })}>
                         <Icone nome="editar" tamanho={16} />
                       </button>
-                      <button type="button" className="icone-botao" aria-label={`Excluir ${c.name}`} title="Excluir" onClick={() => setExcluindo(c.id)}>
+                      <button type="button" className="icone-botao" aria-label={`Excluir ${c.name}`} title={tr("Excluir")} onClick={() => setExcluindo(c.id)}>
                         <Icone nome="excluir" tamanho={16} />
                       </button>
                     </>
@@ -773,14 +776,12 @@ export function Editor() {
                   {excluindo === c.id && (
                     <span className="personagens__confirmar">
                       <span className="texto-pequeno">
-                        {falas > 0 ? `Excluir com ${falas} ${falas === 1 ? "fala" : "falas"}? O áudio fica numa camada A.` : "Excluir?"}
+                        {falas > 0 ? trn(falas, "Excluir com 1 fala?", "Excluir com {n} falas?") : tr("Excluir?")}
                       </span>
                       <button type="button" className="botao botao--perigo botao--pequeno" onClick={() => void excluirPersonagem(c.id)}>
-                        Excluir
-                      </button>
+                        {tr("Excluir")}</button>
                       <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => setExcluindo(null)}>
-                        Cancelar
-                      </button>
+                        {tr("Cancelar")}</button>
                     </span>
                   )}
                 </li>
@@ -796,27 +797,24 @@ export function Editor() {
           }}
         >
           <label className="campo">
-            <span className="campo__rotulo">Novo personagem</span>
-            <input className="entrada" value={nomePersonagem} placeholder="Ex.: Ogro" onChange={(e) => setNomePersonagem(e.target.value)} />
+            <span className="campo__rotulo">{tr("Novo personagem")}</span>
+            <input className="entrada" value={nomePersonagem} placeholder={tr("Ex.: Ogro")} onChange={(e) => setNomePersonagem(e.target.value)} />
           </label>
           <p className="texto-suave texto-pequeno">
-            Cada personagem ganha uma camada F. Para marcar uma fala, use a ferramenta Marcar fala (F) e arraste sobre o
-            áudio no trecho em que ele fala: o pedaço vai para a camada dele.
-          </p>
+            {tr("Cada personagem ganha uma camada F. Para marcar uma fala, use a ferramenta Marcar fala (F) e arraste sobre o áudio no trecho em que ele fala: o pedaço vai para a camada dele.")}</p>
           <div className="linha-botoes">
             <button type="submit" className="botao botao--laranja botao--pequeno" disabled={!nomePersonagem.trim()}>
-              Criar personagem
-            </button>
+              {tr("Criar personagem")}</button>
           </div>
         </form>
       </Modal>
 
-      <Modal titulo="Mídia do projeto" aberto={popup === "midia"} aoFechar={() => setPopup(null)}>
+      <Modal titulo={tr("Mídia do projeto")} aberto={popup === "midia"} aoFechar={() => setPopup(null)}>
         <div className="cartao-midia">
-          <span className="cartao-midia__nome">{p.video?.file.split("/").pop() ?? "Sem vídeo"}</span>
+          <span className="cartao-midia__nome">{p.video?.file.split("/").pop() ?? tr("Sem vídeo")}</span>
           {p.video && (
             <span className="texto-suave texto-pequeno">
-              Vídeo {p.video.width}×{p.video.height} · {mmss(p.video.duration_ms)}
+              {tr("Vídeo")}{" "}{p.video.width}×{p.video.height} · {mmss(p.video.duration_ms)}
             </span>
           )}
         </div>
@@ -834,20 +832,18 @@ export function Editor() {
               </span>
               {excluindoFonte === s.id ? (
                 <span className="linha-botoes">
-                  <span className="texto-pequeno">Apagar esta mídia e os {usos} clipes dela?</span>
+                  <span className="texto-pequeno">{tr("Apagar esta mídia e os")}{" "}{usos} {" "}{tr("clipes dela?")}</span>
                   <button type="button" className="botao botao--perigo botao--pequeno" onClick={() => void excluirFonte(s.id)}>
-                    Apagar
-                  </button>
+                    {tr("Apagar")}</button>
                   <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => setExcluindoFonte(null)}>
-                    Cancelar
-                  </button>
+                    {tr("Cancelar")}</button>
                 </span>
               ) : (
                 <span className="linha-botoes">
-                  <button type="button" className="icone-botao" aria-label={`Nova camada com ${nome}`} title="Nova camada com este áudio" onClick={() => void novaCamadaDaFonte(s.id, nome.replace(/\.[^.]+$/, ""))}>
+                  <button type="button" className="icone-botao" aria-label={`Nova camada com ${nome}`} title={tr("Nova camada com este áudio")} onClick={() => void novaCamadaDaFonte(s.id, nome.replace(/\.[^.]+$/, ""))}>
                     <Icone nome="camadas" tamanho={16} />
                   </button>
-                  <button type="button" className="icone-botao" aria-label={`Excluir mídia ${nome}`} title="Excluir esta mídia (tira todos os clipes dela do projeto)" onClick={() => setExcluindoFonte(s.id)}>
+                  <button type="button" className="icone-botao" aria-label={`Excluir mídia ${nome}`} title={tr("Excluir esta mídia (tira todos os clipes dela do projeto)")} onClick={() => setExcluindoFonte(s.id)}>
                     <Icone nome="excluir" tamanho={16} />
                   </button>
                 </span>
@@ -856,31 +852,26 @@ export function Editor() {
           );
         })}
         <button type="button" className="botao botao--tracejado" onClick={() => void adicionarFaixaDeAudio()}>
-          <Icone nome="musica" tamanho={16} /> Adicionar faixa de áudio (instrumental, música, efeito)
-        </button>
+          <Icone nome="musica" tamanho={16} /> {" "}{tr("Adicionar faixa de áudio (instrumental, música, efeito)")}</button>
       </Modal>
 
-      <Modal titulo="Exportar" aberto={popup === "exportar"} aoFechar={() => setPopup(null)}>
+      <Modal titulo={tr("Exportar")} aberto={popup === "exportar"} aoFechar={() => setPopup(null)}>
         <div className="cartao-midia">
-          <span className="cartao-midia__nome">Pacote .dub</span>
+          <span className="cartao-midia__nome">{tr("Pacote .dub")}</span>
           <span className="texto-suave texto-pequeno">
-            Um arquivo só com o vídeo, as camadas e as falas. É o que você manda para os amigos dublarem.
-          </span>
+            {tr("Um arquivo só com o vídeo, as camadas e as falas. É o que você manda para os amigos dublarem.")}</span>
           <label className="efeito__linha">
-            <span className="texto-pequeno">Incluir minhas gravações</span>
+            <span className="texto-pequeno">{tr("Incluir minhas gravações")}</span>
             <input type="checkbox" className="interruptor" checked={incluirGravacoes} onChange={(e) => setIncluirGravacoes(e.target.checked)} />
           </label>
           <button type="button" className="botao botao--laranja botao--pequeno" onClick={exportarPacote}>
-            <Icone nome="pacote" tamanho={16} /> Exportar pacote .dub
-          </button>
+            <Icone nome="pacote" tamanho={16} /> {" "}{tr("Exportar pacote .dub")}</button>
         </div>
         <div className="linha-botoes">
           <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => void exportarMidia("mp4")} disabled={!p.video}>
-            Vídeo MP4
-          </button>
+            {tr("Vídeo MP4")}</button>
           <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => void exportarMidia("wav")}>
-            Áudio WAV
-          </button>
+            {tr("Áudio WAV")}</button>
         </div>
       </Modal>
     </div>

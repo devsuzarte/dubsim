@@ -77,6 +77,15 @@ pub enum Event {
         participant: ParticipantId,
         name: String,
     },
+    /// Espectador entrou (RF-SES-15).
+    SpectatorJoined {
+        participant: ParticipantId,
+        name: String,
+    },
+    /// Espectador saiu ou foi removido.
+    SpectatorLeft {
+        participant: ParticipantId,
+    },
     /// Saída de participante. Antes dele vêm os `CharacterReleased` dos seus
     /// personagens; takes entregues continuam na sessão (RF-SES-11).
     ParticipantLeft {
@@ -145,6 +154,8 @@ impl Event {
             Event::SessionCreated { .. } => "session_created",
             Event::ParticipantJoined { .. } => "participant_joined",
             Event::ParticipantLeft { .. } => "participant_left",
+            Event::SpectatorJoined { .. } => "spectator_joined",
+            Event::SpectatorLeft { .. } => "spectator_left",
             Event::StateChanged { .. } => "state_changed",
             Event::CharacterAssigned { .. } => "character_assigned",
             Event::CharacterReleased { .. } => "character_released",

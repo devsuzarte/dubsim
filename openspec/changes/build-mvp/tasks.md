@@ -79,3 +79,14 @@
 - [x] 11.6 Indicar cena e trocar de cena sem fechar a sala; "Voltar ao lobby" e "Sair da sala"; verificar com `tests/estados.rs` e Vitest (RF-LAN-15, RF-LAN-16, RF-EXP-09)
 - [x] 11.7 Perfil com nome genérico, nome e foto/GIF (até 4 MB) editáveis, sem nível/XP; verificar com `perfil_nome_generico_renomear_e_foto` e Vitest (RF-SCO-06)
 - [ ] 11.8 (Windows, 2 PCs) baixar a cena, trocar de cena e voltar ao lobby na rede; verificar a olho
+
+## 12. Rodada de 01/12/2026 (tarde): toasts, espectador, biblioteca, perfil e aparência
+
+- [x] 12.1 Toasts (sonner) no canto superior direito com ícone, título e descrição; erros de campo embaixo do campo; verificar com Vitest (RF-EXP-10)
+- [x] 12.2 Espectador (`watch`, `spectators`, `spectator_only`) no núcleo e na rede, com a cena dublada na estreia; verificar com `rf_ses_15_*` e o teste LAN do `src-tauri` (RF-SES-15, RF-LAN-17)
+- [x] 12.3 Início centralizado sem cabeçalho, marca DUBSIM, perfil acima dos botões, biblioteca com rolagem e três visualizações; verificar com Vitest (RF-EXP-11)
+- [x] 12.4 Capa da cena (escolhida ou primeiro quadro do vídeo); verificar com `capa_da_cena_escolhida_ou_primeiro_quadro` (RF-PRJ-14)
+- [x] 12.5 Foto do perfil até 10 MB com recorte, zoom e giro (GIF animado via FFmpeg); verificar com `perfil_nome_generico_renomear_e_foto` e Vitest (RF-SCO-10)
+- [x] 12.6 Perfil e aparência (Usuário/Sistema): predefinições, cores, imagem de fundo com opacidade e desfoque, idioma pt-BR/en-US; verificar com Vitest (RF-EXP-12)
+- [ ] 12.7 (Windows, 2 PCs) espectador numa sala real e foto GIF recortada; verificar a olho
+

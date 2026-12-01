@@ -252,6 +252,100 @@ describe("Perfil", () => {
   });
 });
 
+describe("Rodada 5 · espectador, toasts, biblioteca, perfil e idioma", () => {
+  it("rf_ses_15_espectador_acompanha_e_ve_a_estreia", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.5 });
+    const entrar = vi.spyOn(nucleo, "entrarSalaLan");
+    montar({ nome: "sala", aba: "entrar" }, nucleo);
+    fireEvent.change(await screen.findByPlaceholderText(/ABC234/), { target: { value: "ABC234" } });
+    fireEvent.click(screen.getByRole("radio", { name: /Só assistir/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Entrar para assistir/ }));
+    await waitFor(() => expect(entrar).toHaveBeenCalledWith("ABC234", expect.any(String), true));
+    // na sala: acompanha a dublagem, sem pegar personagem nem baixar a cena
+    expect(await screen.findByText("DUBLANDO AGORA")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Pegar$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Baixar a cena/ })).not.toBeInTheDocument();
+    // todos terminam: a estreia abre para o espectador, sem "Ver resultado"
+    expect(await screen.findByRole("button", { name: "Maximizar vídeo" }, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByText("Espectador")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ver resultado" })).not.toBeInTheDocument();
+  });
+
+  it("erro_do_campo_fica_no_componente_e_aviso_vira_toast", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    montar({ nome: "sala", aba: "entrar" }, nucleo);
+    fireEvent.change(await screen.findByPlaceholderText(/ABC234/), { target: { value: "AB" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Entrar$/ }));
+    // código curto: o erro aparece embaixo do campo, não num toast
+    const erro = await screen.findByRole("alert");
+    expect(erro).toHaveTextContent(/código da sala/);
+    expect(screen.getByPlaceholderText(/ABC234/)).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("toast_no_canto_com_titulo_e_descricao", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const demo = await abrirDemo(nucleo);
+    montar({ nome: "editor" }, nucleo, demo);
+    fireEvent.keyDown(window, { key: "s" });
+    expect(await screen.findByText("Nada selecionado")).toBeInTheDocument();
+    expect(screen.getByText(/para dividir no cursor/)).toBeInTheDocument();
+  });
+
+  it("biblioteca_visoes_e_capa", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const capa = vi.spyOn(nucleo, "definirCapa");
+    vi.spyOn(nucleo, "escolherImagem").mockResolvedValue("data:image/png;base64,AAAA");
+    montar(undefined, nucleo);
+    const lista = await screen.findByRole("listbox", { name: "Cenas da biblioteca" });
+    expect(lista).toHaveClass("cenas2--grade");
+    // personagens e falas em linhas separadas
+    expect(screen.getAllByText("2 personagens").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("4 falas").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("radio", { name: "Lista" }));
+    expect(lista).toHaveClass("cenas2--lista");
+    fireEvent.click(screen.getByRole("radio", { name: "Compacta" }));
+    expect(lista).toHaveClass("cenas2--compacta");
+    fireEvent.click(screen.getAllByRole("button", { name: /^Opções de / })[0]!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Escolher capa/ }));
+    await waitFor(() => expect(capa).toHaveBeenCalledWith(expect.any(String), "data:image/png;base64,AAAA"));
+    expect(await screen.findByText("Capa trocada")).toBeInTheDocument();
+  });
+
+  it("foto_com_recorte_sem_tirar_foto", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const foto = vi.spyOn(nucleo, "definirFotoPerfil");
+    vi.spyOn(nucleo, "escolherImagem").mockResolvedValue("data:image/gif;base64,R0lGOD");
+    montar(undefined, nucleo);
+    fireEvent.click(await screen.findByRole("button", { name: /^Perfil: / }));
+    expect(screen.queryByRole("button", { name: /Tirar foto/ })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /Escolher foto/ }));
+    expect(await screen.findByRole("dialog", { name: "Ajustar foto" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Girar para a direita" }));
+    fireEvent.click(screen.getByRole("button", { name: /Usar esta foto/ }));
+    await waitFor(() => expect(foto).toHaveBeenCalledWith("data:image/gif;base64,R0lGOD", expect.anything(), 1));
+  });
+
+  it("aparencia_do_sistema_e_idioma_ingles", async () => {
+    const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });
+    const salvar = vi.spyOn(nucleo, "salvarAparencia");
+    montar(undefined, nucleo);
+    fireEvent.click(await screen.findByRole("button", { name: /^Perfil: / }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Sistema/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Neon/ }));
+    // prévia ao vivo: o tema já muda antes de salvar
+    expect(document.documentElement.style.getPropertyValue("--laranja")).toBe("#ff3fa4");
+    fireEvent.click(screen.getByRole("radio", { name: "English (US)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(salvar).toHaveBeenCalled());
+    expect((salvar.mock.calls[0]![0] as { sistema: { idioma: string } }).sistema.idioma).toBe("en-US");
+    expect(await screen.findByRole("heading", { name: /Pick the scene\./ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Host room/ })).toBeInTheDocument();
+    // volta ao português para os outros testes
+    const { definirIdioma } = await import("../i18n");
+    act(() => definirIdioma("pt-BR"));
+  });
+});
+
 describe("Resultado", () => {
   it("rf_lan_16_voltar_ao_lobby_e_sair_da_sala", async () => {
     const nucleo = criarNucleoSimulado({ escalaTempo: 0.01 });

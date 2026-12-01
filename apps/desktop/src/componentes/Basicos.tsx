@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icone } from "./Icone";
 import { db as formatarDb } from "../util/formato";
+import { tr } from "../i18n";
 
 /** Botão quadrado de voltar do topo das telas (design: 40 px visuais, alvo de 44 px). */
 export function BotaoVoltar({ rotulo, aoClicar }: { rotulo: string; aoClicar: () => void }) {
@@ -13,17 +14,14 @@ export function BotaoVoltar({ rotulo, aoClicar }: { rotulo: string; aoClicar: ()
 }
 
 /** Mensagem de erro do núcleo (texto em PT-BR) com botão de fechar. */
-export function Aviso({ texto, aoFechar }: { texto: string | null; aoFechar?: () => void }) {
+/** Erro mostrado dentro do componente (campo, formulário), perto de onde aconteceu. */
+export function ErroNoCampo({ texto, id }: { texto: string | null; id?: string }) {
   if (!texto) return null;
   return (
-    <div role="alert" className="aviso">
+    <p className="erro-campo" role="alert" id={id}>
+      <Icone nome="erro" tamanho={14} />
       <span>{texto}</span>
-      {aoFechar && (
-        <button type="button" className="aviso__fechar" aria-label="Fechar aviso" onClick={aoFechar}>
-          ×
-        </button>
-      )}
-    </div>
+    </p>
   );
 }
 
@@ -97,7 +95,6 @@ export function Deslizante({
 export function SeloSimulado() {
   return (
     <div className="selo-simulado" role="note">
-      Modo simulado · sem o núcleo Rust, dados de demonstração
-    </div>
+      {tr("Modo simulado · sem o núcleo Rust, dados de demonstração")}</div>
   );
 }

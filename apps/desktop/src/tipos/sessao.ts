@@ -28,6 +28,8 @@ export interface SessionView {
   state: SessionState;
   host: string;
   participants: ParticipantView[];
+  /** espectadores: assistem à dublagem, à estreia e à nota sem dublar */
+  spectators: ParticipantView[];
   /** personagem -> participante dono */
   assignments: Record<string, string>;
   max_participants: number;

@@ -51,9 +51,52 @@ pub trait Emissor: Send + Sync {
 
 pub type Resultado<T> = Result<T, String>;
 
-/// Foto do perfil: formatos aceitos e limite (4 MB).
+/// Foto do perfil e capa: formatos aceitos e limite (10 MB).
 const FORMATOS_FOTO: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
-const MAX_FOTO_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_FOTO_BYTES: u64 = 10 * 1024 * 1024;
+/// Primeiro quadro do vídeo, usado como capa quando o usuário não escolhe uma.
+const MINIATURA: &str = ".miniatura.jpg";
+/// Lado da foto recortada do perfil, em pixels.
+const LADO_FOTO: u32 = 256;
+
+fn extensao_de_imagem(origem: &Path) -> Resultado<String> {
+    let ext = origem
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if FORMATOS_FOTO.contains(&ext.as_str()) {
+        Ok(ext)
+    } else {
+        Err("Use uma imagem PNG, JPG, WEBP ou GIF.".into())
+    }
+}
+
+fn limite_de_imagem(origem: &Path) -> Resultado<()> {
+    let tamanho = fs::metadata(origem)
+        .map_err(|e| format!("Não foi possível ler a imagem: {e}"))?
+        .len();
+    if tamanho > MAX_FOTO_BYTES {
+        return Err(format!(
+            "A imagem tem {:.1} MB; o limite é 10 MB.",
+            tamanho as f64 / 1_048_576.0
+        ));
+    }
+    Ok(())
+}
+
+fn capa_escolhida(pasta: &Path) -> Option<PathBuf> {
+    FORMATOS_FOTO
+        .iter()
+        .map(|e| pasta.join(format!("capa.{e}")))
+        .find(|c| c.is_file())
+}
+
+fn remover_capas(pasta: &Path) {
+    for e in FORMATOS_FOTO {
+        let _ = fs::remove_file(pasta.join(format!("capa.{e}")));
+    }
+}
 
 /// Nome do primeiro perfil, mudável depois ("Dublador 4821").
 fn nome_generico() -> String {
@@ -397,6 +440,19 @@ impl App {
     }
 
     /// Biblioteca: apaga a pasta da cena (só dentro da pasta de projetos do app).
+    /// Pasta de uma cena da biblioteca (recusa caminhos fora dela).
+    fn pasta_da_biblioteca(&self, pasta: &Path) -> Resultado<PathBuf> {
+        let raiz = fs::canonicalize(&self.pastas.projetos).map_err(|e| e.to_string())?;
+        let alvo = fs::canonicalize(pasta).map_err(|_| "Essa cena não existe mais.".to_string())?;
+        if alvo == raiz
+            || !alvo.starts_with(&raiz)
+            || !alvo.join(dubsim_project::PROJECT_FILE).is_file()
+        {
+            return Err("Essa pasta não é uma cena da biblioteca.".into());
+        }
+        Ok(alvo)
+    }
+
     pub fn remover_da_biblioteca(self: &Arc<Self>, pasta: &Path) -> Resultado<()> {
         let raiz = fs::canonicalize(&self.pastas.projetos).map_err(|e| e.to_string())?;
         let alvo = fs::canonicalize(pasta).map_err(|_| "Essa cena não existe mais.".to_string())?;
@@ -701,10 +757,44 @@ impl App {
                 atualizado_em_ms: atualizado,
                 cena_id: p.id.as_str().to_string(),
                 versao: p.revision(),
+                capa: self.capa_da_cena(&pasta, &p),
             });
         }
         lista.sort_by_key(|r| std::cmp::Reverse(r.atualizado_em_ms));
         lista
+    }
+
+    /// Capa da cena: `capa.*` escolhida pelo usuário ou, sem ela, o primeiro quadro do
+    /// vídeo (guardado em `.miniatura.jpg` na pasta da cena).
+    fn capa_da_cena(&self, pasta: &Path, p: &dubsim_project::Project) -> Option<String> {
+        self.emissor.liberar_pasta(pasta);
+        if let Some(c) = capa_escolhida(pasta) {
+            return Some(c.to_string_lossy().into_owned());
+        }
+        let mini = pasta.join(MINIATURA);
+        if !mini.is_file() {
+            let video = pasta.join(&p.video.as_ref()?.file);
+            let ffmpeg = Ffmpeg::locate().ok()?;
+            ffmpeg.frame_jpeg(&video, 0, &mini).ok()?;
+        }
+        Some(mini.to_string_lossy().into_owned())
+    }
+
+    /// Escolhe (ou tira, com `None`) a capa da cena. Sem capa, vale o primeiro quadro.
+    pub fn definir_capa(&self, pasta: &Path, imagem: Option<&Path>) -> Resultado<()> {
+        let pasta = self.pasta_da_biblioteca(pasta)?;
+        if let Some(origem) = imagem {
+            let ext = extensao_de_imagem(origem)?;
+            limite_de_imagem(origem)?;
+            let destino = pasta.join(format!("capa.{ext}"));
+            let temp = pasta.join(format!("capa-nova.{ext}"));
+            fs::copy(origem, &temp).map_err(|e| format!("Não foi possível copiar a capa: {e}"))?;
+            remover_capas(&pasta);
+            fs::rename(&temp, &destino).map_err(|e| e.to_string())?;
+        } else {
+            remover_capas(&pasta);
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------------ recentes
@@ -748,6 +838,7 @@ impl App {
                 atualizado_em_ms: agora_ms(),
                 cena_id: p.id.as_str().to_string(),
                 versao: p.revision(),
+                capa: None,
             },
         );
         lista.truncate(20);
@@ -1240,55 +1331,120 @@ impl App {
         })
     }
 
-    /// Foto do perfil atual: imagem ou GIF de até 4 MB, copiada para a pasta de dados.
-    /// `None` tira a foto (volta às iniciais).
-    pub fn definir_avatar(&self, caminho: Option<&Path>) -> Resultado<dubsim_scoring::Profile> {
+    /// Foto do perfil, passo 1: copia a imagem escolhida (até 10 MB) para a pasta de dados,
+    /// onde a interface consegue mostrá-la no recorte. Devolve o caminho da cópia.
+    pub fn preparar_foto(&self, origem: &Path) -> Resultado<String> {
+        let ext = extensao_de_imagem(origem)?;
+        limite_de_imagem(origem)?;
         let pasta = self.pastas.dados.join("perfis").join("fotos");
-        let destino = match caminho {
-            None => None,
-            Some(origem) => {
-                let ext = origem
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| e.to_ascii_lowercase())
-                    .unwrap_or_default();
-                if !FORMATOS_FOTO.contains(&ext.as_str()) {
-                    return Err("Use uma imagem PNG, JPG, WEBP ou GIF.".into());
-                }
-                let tamanho = fs::metadata(origem)
-                    .map_err(|e| format!("Não foi possível ler a imagem: {e}"))?
-                    .len();
-                if tamanho > MAX_FOTO_BYTES {
-                    return Err(format!(
-                        "A imagem tem {:.1} MB; o limite é 4 MB.",
-                        tamanho as f64 / 1_048_576.0
-                    ));
-                }
-                fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
-                let id = self.perfil_atual()?.id;
-                let arquivo = pasta.join(format!("{id}-{}.{ext}", agora_ms()));
-                fs::copy(origem, &arquivo)
-                    .map_err(|e| format!("Não foi possível copiar a imagem: {e}"))?;
-                self.emissor.liberar_pasta(&pasta);
-                Some(arquivo.to_string_lossy().into_owned())
+        fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
+        let id = self.perfil_atual()?.id;
+        let copia = pasta.join(format!("{id}-original-{}.{ext}", agora_ms()));
+        fs::copy(origem, &copia).map_err(|e| format!("Não foi possível copiar a imagem: {e}"))?;
+        self.emissor.liberar_pasta(&pasta);
+        Ok(copia.to_string_lossy().into_owned())
+    }
+
+    /// Foto do perfil, passo 2: gira (quartos de volta), recorta e salva a foto do perfil
+    /// atual. `original` é a cópia de [`App::preparar_foto`] (ou a original guardada).
+    /// Sem `recorte`, usa a imagem inteira. GIF continua animado.
+    pub fn definir_foto(
+        &self,
+        original: &Path,
+        recorte: Option<dubsim_media::Recorte>,
+        quartos: u8,
+    ) -> Resultado<dubsim_scoring::Profile> {
+        let pasta = self.pastas.dados.join("perfis").join("fotos");
+        if !original.starts_with(&pasta) {
+            return Err("Escolha a imagem de novo.".into());
+        }
+        let ext = extensao_de_imagem(original)?;
+        limite_de_imagem(original)?;
+        let id = self.perfil_atual()?.id;
+        let saida_ext = if ext == "gif" { "gif" } else { "png" };
+        let saida = pasta.join(format!("{id}-{}.{saida_ext}", agora_ms()));
+        match (recorte, Ffmpeg::locate()) {
+            (Some(r), Ok(ffmpeg)) => ffmpeg
+                .crop_image(original, &saida, r, quartos, LADO_FOTO)
+                .map_err(|e| format!("Não foi possível recortar a imagem: {e}"))?,
+            _ => {
+                let saida_copia = saida.with_extension(&ext);
+                fs::copy(original, &saida_copia).map_err(|e| e.to_string())?;
+                fs::rename(&saida_copia, &saida).ok();
             }
-        };
-        let anterior = self.perfil_atual()?.avatar;
+        }
+        self.emissor.liberar_pasta(&pasta);
+        let anterior = self.perfil_atual()?;
+        let original_txt = original.to_string_lossy().into_owned();
         let p = self.com_perfis(|s, atual| {
             let id = atual.clone().unwrap_or_default();
-            s.set_avatar(&id, destino).map_err(|e| e.to_string())
+            s.set_avatar(
+                &id,
+                Some(saida.to_string_lossy().into_owned()),
+                Some(original_txt.clone()),
+            )
+            .map_err(|e| e.to_string())
         })?;
-        // a foto antiga só sai se estava na nossa pasta
-        if let Some(velha) = anterior {
-            if Path::new(&velha).starts_with(&pasta) && Some(&velha) != p.avatar.as_ref() {
-                let _ = fs::remove_file(velha);
+        // arquivos antigos saem (só os da nossa pasta)
+        for velho in [anterior.avatar, anterior.avatar_original]
+            .into_iter()
+            .flatten()
+        {
+            let usado =
+                Some(&velho) == p.avatar.as_ref() || Some(&velho) == p.avatar_original.as_ref();
+            if !usado && Path::new(&velho).starts_with(&pasta) {
+                let _ = fs::remove_file(velho);
             }
         }
         Ok(p)
     }
 
+    // ------------------------------------------------------------------ aparência
+
+    fn arquivo_aparencia(&self) -> PathBuf {
+        self.pastas.dados.join("aparencia.json")
+    }
+
+    /// Personalização (sistema e por perfil): o app guarda o JSON da interface como está.
+    pub fn aparencia(&self) -> serde_json::Value {
+        self.emissor
+            .liberar_pasta(&self.pastas.dados.join("aparencia"));
+        fs::read(self.arquivo_aparencia())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or(serde_json::Value::Null)
+    }
+
+    pub fn salvar_aparencia(&self, valor: &serde_json::Value) -> Resultado<()> {
+        let b = serde_json::to_vec_pretty(valor).map_err(|e| e.to_string())?;
+        if b.len() > 256 * 1024 {
+            return Err("Personalização grande demais.".into());
+        }
+        fs::create_dir_all(&self.pastas.dados).map_err(|e| e.to_string())?;
+        let temp = self.arquivo_aparencia().with_extension("json.tmp");
+        fs::write(&temp, b).map_err(|e| e.to_string())?;
+        fs::rename(&temp, self.arquivo_aparencia()).map_err(|e| e.to_string())
+    }
+
+    /// Imagem de fundo: copia (até 10 MB) para a pasta de dados e devolve o caminho.
+    pub fn imagem_de_fundo(&self, origem: &Path) -> Resultado<String> {
+        let ext = extensao_de_imagem(origem)?;
+        limite_de_imagem(origem)?;
+        let pasta = self.pastas.dados.join("aparencia");
+        fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
+        let destino = pasta.join(format!("fundo-{}.{ext}", agora_ms()));
+        fs::copy(origem, &destino).map_err(|e| format!("Não foi possível copiar a imagem: {e}"))?;
+        self.emissor.liberar_pasta(&pasta);
+        Ok(destino.to_string_lossy().into_owned())
+    }
+
     /// RF-SCO-03, 05, 07 e 08: nota da cena, desafios e XP do perfil atual.
     pub fn resultado_cena(self: &Arc<Self>) -> Resultado<ResultadoCena> {
+        self.resultado_cena_com(true)
+    }
+
+    /// Como [`App::resultado_cena`]; `registrar = false` (espectador) não grava no perfil.
+    pub fn resultado_cena_com(self: &Arc<Self>, registrar: bool) -> Resultado<ResultadoCena> {
         let aberto = self.projeto_aberto()?;
         let p = &aberto.projeto;
         let regras = dubsim_scoring::Rules::v1();
@@ -1339,7 +1495,8 @@ impl App {
         // Registra no perfil uma vez por combinação de takes ativos.
         let chave = format!("{}|{:?}", aberto.pasta, p.active_takes);
         let mut xp_ganho = 0;
-        if trava(&self.ultimo_registro).as_deref() != Some(chave.as_str())
+        if registrar
+            && trava(&self.ultimo_registro).as_deref() != Some(chave.as_str())
             && !p.active_takes.is_empty()
         {
             let entrada = dubsim_scoring::ResultEntry {

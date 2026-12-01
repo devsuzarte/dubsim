@@ -276,3 +276,22 @@ Edições: `split_line { line, at_ms }`, `add_layer_from_source { source, name }
 
 LAN: mensagens do host `PedirIndicada { cena, versao }`; do participante `PedirCena`; evento de
 transporte `FileProgress { from, file_id, received, total }`.
+
+## Revisão de 01/12/2026 (tarde)
+
+| Comando | Argumentos | Retorno |
+|---|---|---|
+| `sessao_lan_entrar` | `codigoOuEndereco`, `nome`, `espectador?` (padrão `false`) | `SessionView` |
+| `perfil_foto_preparar` | `caminho` | `string` (cópia na pasta de dados; PNG/JPG/WEBP/GIF até 10 MB) |
+| `perfil_foto` | `original`, `recorte \| null` (`{x,y,w,h}` em pixels da imagem girada), `quartos?` | `Perfil` (256 × 256; GIF animado) |
+| `biblioteca_capa` | `pasta`, `imagem \| null` | — (null = primeiro quadro do vídeo) |
+| `aparencia_ler` / `aparencia_salvar` | — / `valor` | JSON da interface (`{versao, sistema, usuarios}`) / — |
+| `aparencia_imagem_fundo` | `caminho` | `string` (cópia na pasta de dados, até 10 MB) |
+
+Sessão: comando `watch { participant, name, protocol_version }` (espectador, qualquer estado
+menos encerrada); eventos `spectator_joined` e `spectator_left`; recusa `spectator_only`.
+`SessionView.spectators`. `Perfil.avatar_original`. `ProjetoResumo.capa` (caminho; a escolhida
+`capa.*` ou `.miniatura.jpg` gerada do vídeo). `perfil_foto(caminho)` antigo saiu.
+Interface: textos com `tr()` (`src/i18n`), dicionário en-US em `src/i18n/en.ts`; mensagens do
+núcleo continuam em PT-BR.
+

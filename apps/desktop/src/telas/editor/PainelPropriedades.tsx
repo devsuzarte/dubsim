@@ -18,6 +18,7 @@ import {
 import { mmss } from "../../util/formato";
 import { idCurtoDaCamada } from "./LinhaDoTempo";
 import type { Ferramenta, Intervalo, Selecao } from "./tipos";
+import { tr } from "../../i18n";
 
 interface Props {
   aberto: ProjetoAberto;
@@ -64,16 +65,15 @@ export function PainelPropriedades(props: Props) {
     <div className="propriedades">
       {!selecao && !props.intervalo && (
         <>
-          <Rotulo>SELEÇÃO</Rotulo>
+          <Rotulo>{tr("SELEÇÃO")}</Rotulo>
           <p className="texto-suave texto-pequeno">
-            Clique num clipe ou numa camada da linha do tempo para ver e ajustar.
-          </p>
+            {tr("Clique num clipe ou numa camada da linha do tempo para ver e ajustar.")}</p>
         </>
       )}
 
       {camadaSel && (
         <>
-          <Rotulo>{clipeSel ? "CLIPE SELECIONADO" : "CAMADA SELECIONADA"}</Rotulo>
+          <Rotulo>{clipeSel ? tr("CLIPE SELECIONADO") : tr("CAMADA SELECIONADA")}</Rotulo>
           <div className="cartao-prop" style={{ borderColor: corDaCamada(p, camadaSel) }} ref={volumeRef}>
             <div className="cartao-prop__topo">
               <span className="quadradinho" style={{ background: corDaCamada(p, camadaSel) }} aria-hidden="true" />
@@ -84,7 +84,7 @@ export function PainelPropriedades(props: Props) {
             </div>
             {clipeSel && (
               <Deslizante
-                rotulo="Volume do clipe"
+                rotulo={tr("Volume do clipe")}
                 valor={clipeSel.gain_db}
                 min={-24}
                 max={6}
@@ -95,7 +95,7 @@ export function PainelPropriedades(props: Props) {
               />
             )}
             <Deslizante
-              rotulo="Volume da camada"
+              rotulo={tr("Volume da camada")}
               valor={camadaSel.volume_db}
               min={-24}
               max={6}
@@ -103,7 +103,7 @@ export function PainelPropriedades(props: Props) {
               aoConfirmar={(v) => void props.aoEditar({ type: "set_layer_volume", layer: camadaSel.id, volume_db: v })}
             />
             <label className="campo">
-              <span className="campo__rotulo">Tipo da camada</span>
+              <span className="campo__rotulo">{tr("Tipo da camada")}</span>
               <select
                 className="selecao"
                 value={valorDoTipo(camadaSel.kind)}
@@ -111,10 +111,10 @@ export function PainelPropriedades(props: Props) {
                   void props.aoEditar({ type: "set_layer_kind", layer: camadaSel.id, kind: tipoDoValor(e.target.value) })
                 }
               >
-                <option value="original">A0 · áudio original (guia; fica fora do vídeo final)</option>
-                <option value="background">A · instrumental, playback, pedaço do original (vai para o vídeo final)</option>
+                <option value="original">{tr("A0 · áudio original (guia; fica fora do vídeo final)")}</option>
+                <option value="background">{tr("A · instrumental, playback, pedaço do original (vai para o vídeo final)")}</option>
                 {camadaSel.kind.type === "character" && (
-                  <option value={valorDoTipo(camadaSel.kind)}>Voz de personagem (projeto antigo)</option>
+                  <option value={valorDoTipo(camadaSel.kind)}>{tr("Voz de personagem (projeto antigo)")}</option>
                 )}
               </select>
             </label>
@@ -127,13 +127,12 @@ export function PainelPropriedades(props: Props) {
                   if (await props.aoEditar({ type: "delete_layer", layer: camadaSel.id })) props.aoSelecionar(null);
                 }}
               >
-                Excluir camada
-              </button>
+                {tr("Excluir camada")}</button>
             )}
           </div>
           <div ref={efeitosRef}>
             <Efeitos
-              titulo="EFEITOS DA CAMADA"
+              titulo={tr("EFEITOS DA CAMADA")}
               cadeia={camadaSel.effects}
               aoMudar={(c) => props.aoEditar({ type: "set_layer_effects", layer: camadaSel.id, effects: c })}
             />
@@ -158,7 +157,7 @@ function RenomearCamada({ camadaId, nome, aoEditar }: { camadaId: string; nome: 
   };
   return (
     <label className="campo">
-      <span className="campo__rotulo">Nome da camada</span>
+      <span className="campo__rotulo">{tr("Nome da camada")}</span>
       <input
         className="entrada"
         value={texto}
@@ -188,16 +187,16 @@ function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Pro
     });
   return (
     <>
-      <Rotulo>FALA SELECIONADA</Rotulo>
+      <Rotulo>{tr("FALA SELECIONADA")}</Rotulo>
       <div className="cartao-prop" style={{ borderColor: cor }}>
         <div className="cartao-prop__topo">
           <span className="quadradinho" style={{ background: cor }} aria-hidden="true" />
           <span className="cartao-prop__titulo">
-            Fala {indice} · {mmss(fala.start_ms)}–{mmss(fala.end_ms)}
+            {tr("Fala")}{" "}{indice} · {mmss(fala.start_ms)}–{mmss(fala.end_ms)}
           </span>
         </div>
         <label className="campo">
-          <span className="campo__rotulo">Personagem (muda a faixa F)</span>
+          <span className="campo__rotulo">{tr("Personagem (muda a faixa F)")}</span>
           <select className="selecao" value={fala.character} onChange={(e) => void atualizar({ character: e.target.value })}>
             {projeto.characters.map((c) => (
               <option key={c.id} value={c.id}>
@@ -207,7 +206,7 @@ function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Pro
           </select>
         </label>
         <label className="campo">
-          <span className="campo__rotulo">Texto da fala</span>
+          <span className="campo__rotulo">{tr("Texto da fala")}</span>
           <textarea
             className="entrada entrada--texto"
             rows={2}
@@ -219,8 +218,7 @@ function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Pro
         <div className="linha-botoes">
           {aoRegravar && (
             <button type="button" className="botao botao--ciano botao--pequeno" onClick={() => aoRegravar(fala.id)}>
-              Regravar fala
-            </button>
+              {tr("Regravar fala")}</button>
           )}
           <button
             type="button"
@@ -229,8 +227,7 @@ function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Pro
               if (await aoEditar({ type: "delete_line", line: fala.id })) aoSelecionar(null);
             }}
           >
-            Excluir fala
-          </button>
+            {tr("Excluir fala")}</button>
         </div>
       </div>
     </>
@@ -254,22 +251,22 @@ function Efeito({ tipo, cadeia, aoMudar }: { tipo: TipoEfeito; cadeia: CadeiaEfe
   return (
     <div className="efeito">
       <label className="efeito__linha">
-        <span>{NOME_EFEITO[tipo]}</span>
+        <span>{tr(NOME_EFEITO[tipo])}</span>
         <span className="efeito__estado" style={{ color: ligado ? COR.ciano : COR.secundario }}>
-          {ligado ? "Ligado" : "Desligado"}
+          {ligado ? tr("Ligado") : tr("Desligado")}
         </span>
         <input
           type="checkbox"
           className="interruptor"
           checked={ligado}
           onChange={(ev) => void aoMudar(alternarEfeito(cadeia, tipo, ev.target.checked))}
-          aria-label={`${NOME_EFEITO[tipo]}: ${ligado ? "ligado" : "desligado"}`}
+          aria-label={`${tr(NOME_EFEITO[tipo])}: ${ligado ? tr("ligado") : tr("desligado")}`}
         />
       </label>
       {ligado && e?.tipo === "autotune" && (
         <div className="efeito__parametros">
           <label className="campo campo--linha">
-            <span className="campo__rotulo">Tônica</span>
+            <span className="campo__rotulo">{tr("Tônica")}</span>
             <select
               className="selecao"
               value={e.parametros.tonica}
@@ -277,13 +274,13 @@ function Efeito({ tipo, cadeia, aoMudar }: { tipo: TipoEfeito; cadeia: CadeiaEfe
             >
               {TONICAS.map((t) => (
                 <option key={t.valor} value={t.valor}>
-                  {t.nome}
+                  {tr(t.nome)}
                 </option>
               ))}
             </select>
           </label>
           <label className="campo campo--linha">
-            <span className="campo__rotulo">Escala</span>
+            <span className="campo__rotulo">{tr("Escala")}</span>
             <select
               className="selecao"
               value={e.parametros.escala}
@@ -291,13 +288,13 @@ function Efeito({ tipo, cadeia, aoMudar }: { tipo: TipoEfeito; cadeia: CadeiaEfe
                 void aoMudar(trocarParametros(cadeia, "autotune", { escala: ev.target.value as typeof e.parametros.escala }))
               }
             >
-              <option value="maior">Maior</option>
-              <option value="menor">Menor</option>
-              <option value="cromatica">Cromática</option>
+              <option value="maior">{tr("Maior")}</option>
+              <option value="menor">{tr("Menor")}</option>
+              <option value="cromatica">{tr("Cromática")}</option>
             </select>
           </label>
           <Deslizante
-            rotulo="Velocidade da correção"
+            rotulo={tr("Velocidade da correção")}
             valor={e.parametros.velocidade}
             min={0}
             max={1}
@@ -310,7 +307,7 @@ function Efeito({ tipo, cadeia, aoMudar }: { tipo: TipoEfeito; cadeia: CadeiaEfe
       {ligado && e?.tipo === "compressor" && (
         <div className="efeito__parametros">
           <Deslizante
-            rotulo="Limiar"
+            rotulo={tr("Limiar")}
             valor={e.parametros.limiar_db}
             min={-60}
             max={0}
@@ -318,7 +315,7 @@ function Efeito({ tipo, cadeia, aoMudar }: { tipo: TipoEfeito; cadeia: CadeiaEfe
             aoConfirmar={(v) => void aoMudar(trocarParametros(cadeia, "compressor", { limiar_db: v }))}
           />
           <Deslizante
-            rotulo="Razão"
+            rotulo={tr("Razão")}
             valor={e.parametros.razao}
             min={1}
             max={20}
@@ -331,7 +328,7 @@ function Efeito({ tipo, cadeia, aoMudar }: { tipo: TipoEfeito; cadeia: CadeiaEfe
       {ligado && e?.tipo === "reverb" && (
         <div className="efeito__parametros">
           <Deslizante
-            rotulo="Tamanho da sala"
+            rotulo={tr("Tamanho da sala")}
             valor={e.parametros.tamanho}
             min={0}
             max={1}
@@ -340,7 +337,7 @@ function Efeito({ tipo, cadeia, aoMudar }: { tipo: TipoEfeito; cadeia: CadeiaEfe
             aoConfirmar={(v) => void aoMudar(trocarParametros(cadeia, "reverb", { tamanho: v }))}
           />
           <Deslizante
-            rotulo="Mistura"
+            rotulo={tr("Mistura")}
             valor={e.parametros.mistura}
             min={0}
             max={1}

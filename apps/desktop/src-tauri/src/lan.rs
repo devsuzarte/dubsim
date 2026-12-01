@@ -347,7 +347,8 @@ impl HostLan {
         let resposta = match CommandEnvelope::from_json(texto) {
             Ok(env) => {
                 let seq = env.seq;
-                let entrou = matches!(env.payload, Command::Join { .. });
+                let entrou = matches!(env.payload, Command::Join { .. } | Command::Watch { .. });
+                let assistindo = matches!(env.payload, Command::Watch { .. });
                 let r = {
                     let mut s = trava(&self.sessao);
                     if matches!(env.payload, Command::StartRecording) {
@@ -371,6 +372,13 @@ impl HostLan {
                     // a sala vai na hora; a cena só quando o participante pedir
                     // ("Baixar a cena", RF-LAN-14)
                     self.descarregar();
+                    if assistindo && self.final_enviado.load(Ordering::SeqCst) {
+                        // espectador que chega na estreia ou na nota recebe a cena dublada
+                        if let Ok(bytes) = fs::read(self.pacote.with_extension("final.dub")) {
+                            let _ =
+                                trava(&self.rede).send_file(de, FileId::new(ARQUIVO_FINAL), bytes);
+                        }
+                    }
                 }
                 r.err().map(|rej| (seq, rej))
             }
@@ -477,7 +485,7 @@ impl HostLan {
                 let v = self.view();
                 trava(&self.enviados)
                     .keys()
-                    .filter(|p| v.participants.iter().any(|x| x.id.as_str() == p.as_str()))
+                    .filter(|p| membro(&v, p))
                     .cloned()
                     .collect()
             };
@@ -525,11 +533,7 @@ impl HostLan {
         for (par, depois) in pares {
             let (envelopes, participante) = {
                 let s = trava(&self.sessao);
-                let eh = s
-                    .view()
-                    .participants
-                    .iter()
-                    .any(|p| p.id.as_str() == par.as_str());
+                let eh = membro(&s.view(), &par);
                 (s.event_envelopes_since(depois), eh)
             };
             if !participante || envelopes.is_empty() {
@@ -546,12 +550,22 @@ impl HostLan {
     }
 }
 
+/// Participante ou espectador da sala (recebe eventos e a cena dublada).
+fn membro(v: &SessionView, par: &PeerId) -> bool {
+    v.participants
+        .iter()
+        .chain(v.spectators.iter())
+        .any(|x| x.id.as_str() == par.as_str())
+}
+
 // ====================================================================== participante
 
 pub struct ClienteLan {
     app: Weak<App>,
     id: ParticipantId,
     nome: String,
+    /// Entrou como espectador (RF-SES-15): só assiste.
+    espectador: bool,
     rede: Mutex<LanTransport>,
     anfitriao: Mutex<Option<PeerId>>,
     sessao_id: Mutex<Option<SessionId>>,
@@ -590,7 +604,12 @@ fn resolver_alvo(alvo: &str) -> Resultado<SocketAddr> {
 }
 
 impl ClienteLan {
-    pub fn entrar(app: &Arc<App>, alvo: &str, nome: &str) -> Resultado<Arc<Self>> {
+    pub fn entrar(
+        app: &Arc<App>,
+        alvo: &str,
+        nome: &str,
+        espectador: bool,
+    ) -> Resultado<Arc<Self>> {
         let endereco = resolver_alvo(alvo)?;
         let sufixo = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -606,6 +625,7 @@ impl ClienteLan {
             app: Arc::downgrade(app),
             id,
             nome: nome.to_string(),
+            espectador,
             rede: Mutex::new(rede),
             anfitriao: Mutex::new(None),
             sessao_id: Mutex::new(None),
@@ -632,6 +652,10 @@ impl ClienteLan {
         self.info.clone()
     }
 
+    pub fn espectador(&self) -> bool {
+        self.espectador
+    }
+
     pub fn view(&self) -> Option<SessionView> {
         trava(&self.replica).as_ref().map(|r| r.view())
     }
@@ -640,7 +664,9 @@ impl ClienteLan {
         let t = Instant::now();
         while t.elapsed() < limite {
             if let Some(v) = self.view() {
-                if v.participants.iter().any(|p| p.id == self.id) {
+                if v.participants.iter().any(|p| p.id == self.id)
+                    || v.spectators.iter().any(|p| p.id == self.id)
+                {
                     return Some(v);
                 }
             }
@@ -754,10 +780,21 @@ impl ClienteLan {
             MensagemHost::Ola { session_id } => {
                 let primeira = trava(&self.sessao_id).replace(session_id).is_none();
                 if primeira {
-                    let _ = self.enviar(Command::Join {
-                        participant: self.id.clone(),
-                        name: self.nome.clone(),
-                        protocol_version: dubsim_session::PROTOCOL_VERSION,
+                    let participant = self.id.clone();
+                    let name = self.nome.clone();
+                    let protocol_version = dubsim_session::PROTOCOL_VERSION;
+                    let _ = self.enviar(if self.espectador {
+                        Command::Watch {
+                            participant,
+                            name,
+                            protocol_version,
+                        }
+                    } else {
+                        Command::Join {
+                            participant,
+                            name,
+                            protocol_version,
+                        }
                     });
                 }
                 false
@@ -844,6 +881,10 @@ impl ClienteLan {
     /// biblioteca e avisa o anfitrião que tem a cena; se não tem, avisa que falta baixar.
     fn preparar_cena(&self, v: &SessionView) {
         use dubsim_session::SessionState as S;
+        if self.espectador {
+            // espectador não baixa a cena: recebe a cena dublada na estreia
+            return;
+        }
         let anterior = trava(&self.ultimo_estado).replace(v.state);
         if matches!(anterior, Some(S::Review | S::Results)) && v.state == S::CharacterSelection {
             // próxima rodada: a cópia da cena volta a ser aberta sem os takes

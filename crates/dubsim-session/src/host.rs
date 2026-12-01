@@ -15,6 +15,8 @@ use crate::{
 
 /// Limite padrão de participantes no multiplayer (host incluído).
 pub const DEFAULT_MAX_PARTICIPANTS: u32 = 4;
+/// Limite de espectadores por sala (RF-SES-15).
+pub const MAX_SPECTATORS: usize = 16;
 
 /// Configuração da sessão.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +202,25 @@ impl HostSession {
         {
             return self.plan_join(from, participant, name, *protocol_version, cmd);
         }
+        if let Command::Watch {
+            participant,
+            name,
+            protocol_version,
+        } = cmd
+        {
+            return self.plan_watch(from, participant, name, *protocol_version, cmd);
+        }
+        if self.data.is_spectator(from) {
+            return match cmd {
+                Command::Leave => Ok(vec![Event::SpectatorLeft {
+                    participant: from.clone(),
+                }]),
+                _ => Err(reject(
+                    RejectionCode::SpectatorOnly,
+                    format!("Espectadores só assistem: não dá para {}.", cmd.label_pt()),
+                )),
+            };
+        }
         if !self.data.is_participant(from) {
             return Err(reject(
                 RejectionCode::UnknownParticipant,
@@ -214,7 +235,7 @@ impl HostSession {
             ));
         }
         match cmd {
-            Command::Join { .. } => unreachable!("tratado acima"),
+            Command::Join { .. } | Command::Watch { .. } => unreachable!("tratado acima"),
             Command::Leave => self.plan_leave(from, LeaveReason::Left),
             Command::Kick { target } => self.plan_kick(target),
             Command::StartCharacterSelection => {
@@ -439,6 +460,47 @@ impl HostSession {
         }])
     }
 
+    fn plan_watch(
+        &self,
+        from: &ParticipantId,
+        participant: &ParticipantId,
+        name: &str,
+        protocol_version: u32,
+        cmd: &Command,
+    ) -> Result<Vec<Event>, Rejection> {
+        check_protocol_version(PROTOCOL_VERSION, protocol_version)?;
+        if from != participant {
+            return Err(reject(
+                RejectionCode::IdentityMismatch,
+                format!("O pedido de entrada de «{participant}» veio de «{from}»."),
+            ));
+        }
+        self.require_state(cmd)?;
+        if self.data.is_participant(participant) || self.data.is_spectator(participant) {
+            return Err(reject(
+                RejectionCode::AlreadyJoined,
+                format!("«{participant}» já está na sessão."),
+            ));
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(reject(
+                RejectionCode::InvalidName,
+                "Informe um nome para assistir.",
+            ));
+        }
+        if self.data.spectators.len() >= MAX_SPECTATORS {
+            return Err(reject(
+                RejectionCode::SessionFull,
+                format!("A sala já tem {MAX_SPECTATORS} espectadores."),
+            ));
+        }
+        Ok(vec![Event::SpectatorJoined {
+            participant: participant.clone(),
+            name: name.to_string(),
+        }])
+    }
+
     fn plan_leave(
         &self,
         who: &ParticipantId,
@@ -498,6 +560,11 @@ impl HostSession {
                 RejectionCode::CannotKickHost,
                 "O host não pode ser removido.",
             ));
+        }
+        if self.data.is_spectator(target) {
+            return Ok(vec![Event::SpectatorLeft {
+                participant: target.clone(),
+            }]);
         }
         if !self.data.is_participant(target) {
             return Err(reject(

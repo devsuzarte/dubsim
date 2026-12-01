@@ -33,7 +33,7 @@ pub use command::Command;
 pub use event::{
     ConsolidationReport, ConsolidationTrigger, DeliveredTake, Event, FilledLine, LeaveReason,
 };
-pub use host::{HostSession, SessionConfig, DEFAULT_MAX_PARTICIPANTS};
+pub use host::{HostSession, SessionConfig, DEFAULT_MAX_PARTICIPANTS, MAX_SPECTATORS};
 pub use log::{read_log, EventLog, LogEntry, LogReadError, LogRecord};
 pub use protocol::{
     check_protocol_version, CommandEnvelope, Envelope, EventEnvelope, ProtocolError,
@@ -103,6 +103,9 @@ pub struct SessionView {
     pub host: ParticipantId,
     /// Em ordem de entrada; o host é o primeiro.
     pub participants: Vec<ParticipantView>,
+    /// Espectadores (RF-SES-15): assistem, não dublam e não contam para "todos prontos".
+    #[serde(default)]
+    pub spectators: Vec<ParticipantView>,
     /// personagem -> dono
     pub assignments: BTreeMap<CharacterId, ParticipantId>,
     /// Limite de participantes, host incluído (single player = 1).

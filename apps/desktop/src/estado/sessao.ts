@@ -102,7 +102,8 @@ export async function pegarPersonagem(
 
 /** Identifica este PC entre os participantes após entrar numa sala LAN. */
 export function participanteLocalLan(s: SessionView, perfil: Perfil | null, nome: string): JogadorLocal | null {
-  const porId = perfil ? s.participants.find((p) => p.id === perfil.id) : undefined;
-  const p = porId ?? [...s.participants].reverse().find((x) => x.name === nome);
+  const todos = [...s.participants, ...(s.spectators ?? [])];
+  const porId = perfil ? todos.find((p) => p.id === perfil.id) : undefined;
+  const p = porId ?? [...todos].reverse().find((x) => x.name === nome);
   return p ? { id: p.id, nome: p.name } : null;
 }

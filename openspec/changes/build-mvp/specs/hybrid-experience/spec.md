@@ -108,3 +108,37 @@ A tela da nota MUST NOT mostrar XP nem nível, e o "Fala por fala" MUST NOT ofer
 #### Scenario: Nota no multijogador
 - **WHEN** a nota aparece numa sala na rede
 - **THEN** a tela mostra "Voltar ao lobby" e "Sair da sala", sem "Dublar de novo" e sem XP
+
+### Requirement: RF-EXP-10 Avisos em toast e erros no lugar
+Os avisos do app SHALL aparecer como toasts no canto superior direito, com ícone, título e descrição curta, nos tons sucesso (verde), aviso (amarelo), erro (vermelho) e informação (ciano), fechando sozinhos ou pelo X. Erro de um campo de formulário (código da sala, nome) SHALL aparecer embaixo do próprio campo, que fica marcado em vermelho, em vez de num toast. O app MUST NOT mostrar mensagens como cartões vermelhos no meio da tela.
+
+#### Scenario: Ação com erro
+- **WHEN** o núcleo recusa uma ação (por exemplo, abrir uma cena que sumiu)
+- **THEN** aparece um toast vermelho com o título do problema e a mensagem do núcleo
+
+#### Scenario: Código inválido
+- **WHEN** o usuário tenta entrar numa sala com um código curto demais
+- **THEN** a mensagem aparece embaixo do campo do código e nenhum toast é mostrado
+
+### Requirement: RF-EXP-11 Tela inicial centralizada
+A tela inicial SHALL ficar centralizada e sem cabeçalho: no alto, a marca "DUBSIM" e o título; à direita, o perfil (nome e foto) em cima de "Importar vídeo" e "Criar novo vídeo". "Sua biblioteca" SHALL ter rolagem própria, com a altura do quadro da cena escolhida, barra de rolagem no estilo do tema e três visualizações (grade, lista e compacta, lembradas no PC). Cada cena SHALL mostrar a capa, a duração, o número de personagens e, embaixo, o número de falas.
+
+#### Scenario: Muitas cenas
+- **WHEN** a biblioteca tem mais cenas do que cabem no quadro
+- **THEN** só a lista rola, e o quadro da cena escolhida continua visível ao lado
+
+#### Scenario: Trocar a visualização
+- **WHEN** o usuário escolhe "Lista"
+- **THEN** as cenas aparecem uma por linha, com a capa pequena, e a escolha vale na próxima vez que abrir o app
+
+### Requirement: RF-EXP-12 Personalização e idioma
+"Perfil e aparência" SHALL ter as abas "Usuário" e "Sistema". As duas editam predefinições de cores (Estúdio, Meia-noite, Neon, Floresta e Areia), as cores uma a uma, uma imagem de fundo (até 10 MB) com opacidade e desfoque, e o idioma (português do Brasil ou inglês dos EUA). "Sistema" vale para todos os perfis do PC; em "Usuário" o perfil pode usar a do sistema ou ter a sua. As cores aparecem como prévia enquanto edita e só ficam ao salvar; o idioma muda ao salvar.
+
+#### Scenario: Tema do sistema
+- **WHEN** o usuário escolhe "Neon" na aba Sistema e salva
+- **THEN** todas as telas passam a usar as cores Neon nos perfis que seguem o sistema
+
+#### Scenario: Inglês só para um perfil
+- **WHEN** o usuário desliga "Usar a aparência do sistema", escolhe "English (US)" e salva
+- **THEN** a interface fica em inglês nesse perfil e continua em português nos outros
+

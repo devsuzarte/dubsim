@@ -276,4 +276,122 @@ impl Ffmpeg {
             cancel,
         )
     }
+
+    /// Capa: grava o quadro do vídeo em `at_ms` (0 = primeiro) como JPEG de até 640 px de
+    /// largura. Temporário + rename.
+    pub fn frame_jpeg(&self, input: &Path, at_ms: Ms, out: &Path) -> Result<(), MediaError> {
+        if !input.is_file() {
+            return Err(MediaError::ArquivoNaoEncontrado(input.to_path_buf()));
+        }
+        let temp = processo::caminho_parcial(out).with_extension("parcial.jpg");
+        let ss = format!("{:.3}", at_ms as f64 / 1000.0);
+        let args: Vec<OsString> = vec![
+            "-hide_banner".into(),
+            "-nostdin".into(),
+            "-y".into(),
+            "-loglevel".into(),
+            "error".into(),
+            "-ss".into(),
+            ss.into(),
+            "-i".into(),
+            input.into(),
+            "-frames:v".into(),
+            "1".into(),
+            "-vf".into(),
+            "scale='min(640,iw)':-2".into(),
+            "-q:v".into(),
+            "3".into(),
+            temp.clone().into(),
+        ];
+        self.rodar_simples(&args)?;
+        std::fs::rename(&temp, out)?;
+        Ok(())
+    }
+
+    /// Foto do perfil: gira em quartos de volta (`quartos`, sentido horário), recorta o
+    /// quadrado `recorte` (em pixels da imagem já girada) e reduz para `lado` × `lado`.
+    /// GIF continua animado (paleta própria); outros formatos viram PNG.
+    pub fn crop_image(
+        &self,
+        input: &Path,
+        out: &Path,
+        recorte: Recorte,
+        quartos: u8,
+        lado: u32,
+    ) -> Result<(), MediaError> {
+        if !input.is_file() {
+            return Err(MediaError::ArquivoNaoEncontrado(input.to_path_buf()));
+        }
+        let gif = out
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+        let giro = match quartos % 4 {
+            1 => "transpose=1,",
+            2 => "transpose=1,transpose=1,",
+            3 => "transpose=2,",
+            _ => "",
+        };
+        let base = format!(
+            "{giro}crop={}:{}:{}:{},scale={lado}:{lado}:flags=lanczos",
+            recorte.w.max(1),
+            recorte.h.max(1),
+            recorte.x,
+            recorte.y
+        );
+        let filtro = if gif {
+            format!("{base},split[a][b];[a]palettegen=reserve_transparent=1[p];[b][p]paletteuse")
+        } else {
+            base
+        };
+        let ext = if gif { "gif" } else { "png" };
+        let temp = out.with_extension(format!("parcial.{ext}"));
+        let mut args: Vec<OsString> = vec![
+            "-hide_banner".into(),
+            "-nostdin".into(),
+            "-y".into(),
+            "-loglevel".into(),
+            "error".into(),
+            "-i".into(),
+            input.into(),
+            "-vf".into(),
+            filtro.into(),
+        ];
+        if gif {
+            args.extend(["-loop".into(), "0".into()]);
+        } else {
+            args.extend(["-frames:v".into(), "1".into()]);
+        }
+        args.push(temp.clone().into());
+        self.rodar_simples(&args)?;
+        std::fs::rename(&temp, out)?;
+        Ok(())
+    }
+
+    fn rodar_simples(&self, args: &[OsString]) -> Result<(), MediaError> {
+        let o = processo::comando(&self.ffmpeg)
+            .args(args)
+            .output()
+            .map_err(|erro| MediaError::Executar {
+                programa: self.ffmpeg.clone(),
+                erro,
+            })?;
+        if o.status.success() {
+            Ok(())
+        } else {
+            Err(MediaError::Falhou {
+                codigo: o.status.to_string(),
+                detalhe: String::from_utf8_lossy(&o.stderr).trim().to_string(),
+            })
+        }
+    }
+}
+
+/// Recorte em pixels (origem no canto superior esquerdo).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recorte {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
 }

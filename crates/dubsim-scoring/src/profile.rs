@@ -56,6 +56,9 @@ pub struct Profile {
     /// Foto do perfil (imagem ou GIF, caminho absoluto no PC); `None` mostra as iniciais.
     #[serde(default)]
     pub avatar: Option<String>,
+    /// Imagem original da foto (para ajustar o recorte de novo).
+    #[serde(default)]
+    pub avatar_original: Option<String>,
     /// Nível atual (começa em 1).
     pub nivel: u32,
     /// XP total acumulado.
@@ -76,6 +79,7 @@ impl Profile {
             id,
             nome,
             avatar: None,
+            avatar_original: None,
             nivel: 1,
             xp: 0,
             xp_nivel_atual: 0,
@@ -282,8 +286,12 @@ impl ProfileStore {
         &mut self,
         id: &str,
         avatar: Option<String>,
+        original: Option<String>,
     ) -> Result<Profile, ScoringError> {
-        self.update(id, |p| p.avatar = avatar)
+        self.update(id, |p| {
+            p.avatar = avatar;
+            p.avatar_original = original;
+        })
     }
 
     fn update(&mut self, id: &str, f: impl FnOnce(&mut Profile)) -> Result<Profile, ScoringError> {

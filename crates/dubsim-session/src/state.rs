@@ -20,6 +20,7 @@ pub(crate) struct SessionData {
     pub host: ParticipantId,
     pub max_participants: u32,
     pub participants: Vec<ParticipantView>,
+    pub spectators: Vec<ParticipantView>,
     pub state: SessionState,
     pub assignments: BTreeMap<CharacterId, ParticipantId>,
     pub excluded: BTreeSet<CharacterId>,
@@ -67,6 +68,7 @@ impl SessionData {
                         id: host.clone(),
                         name: host_name.clone(),
                     }],
+                    spectators: Vec::new(),
                     state: SessionState::Lobby,
                     assignments: BTreeMap::new(),
                     excluded: BTreeSet::new(),
@@ -88,6 +90,10 @@ impl SessionData {
 
     pub fn is_participant(&self, id: &ParticipantId) -> bool {
         self.participants.iter().any(|p| &p.id == id)
+    }
+
+    pub fn is_spectator(&self, id: &ParticipantId) -> bool {
+        self.spectators.iter().any(|p| &p.id == id)
     }
 
     pub fn participant_name<'a>(&'a self, id: &'a ParticipantId) -> &'a str {
@@ -130,6 +136,27 @@ impl SessionData {
                 });
                 // sem entrada = tem a cena; quem entra pela rede informa logo em seguida
                 // (scene_status) se precisa baixar (RF-LAN-14)
+            }
+            Event::SpectatorJoined { participant, name } => {
+                if self.is_participant(participant) || self.is_spectator(participant) {
+                    return Err(inconsistent(
+                        event,
+                        format!("«{participant}» já está na sessão"),
+                    ));
+                }
+                self.spectators.push(ParticipantView {
+                    id: participant.clone(),
+                    name: name.clone(),
+                });
+            }
+            Event::SpectatorLeft { participant } => {
+                if !self.is_spectator(participant) {
+                    return Err(inconsistent(
+                        event,
+                        format!("«{participant}» não é espectador"),
+                    ));
+                }
+                self.spectators.retain(|p| &p.id != participant);
             }
             Event::ParticipantLeft { participant, .. } => {
                 if !self.is_participant(participant) {
@@ -273,6 +300,7 @@ impl SessionData {
             state: self.state,
             host: self.host.clone(),
             participants: self.participants.clone(),
+            spectators: self.spectators.clone(),
             assignments: self.assignments.clone(),
             max_participants: self.max_participants,
             excluded: self.excluded.clone(),

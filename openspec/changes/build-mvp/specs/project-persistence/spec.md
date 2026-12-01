@@ -46,3 +46,15 @@ A tela inicial SHALL ter "Importar vídeo", que traz um pacote `.dub` para a bib
 #### Scenario: Criar a partir de MP4
 - **WHEN** o usuário aciona "Criar novo vídeo" e escolhe "Usar um MP4"
 - **THEN** o MP4 é importado e o editor abre com o vídeo e o "Áudio original"
+
+### Requirement: RF-PRJ-14 Capa da cena
+Cada cena da biblioteca SHALL ter uma capa: a imagem escolhida pelo usuário (PNG, JPG, WEBP ou GIF, até 10 MB, guardada na pasta da cena) ou, sem ela, o primeiro quadro do vídeo. O menu da cena SHALL oferecer "Escolher capa"/"Trocar capa" e, com capa escolhida, "Usar o primeiro quadro do vídeo".
+
+#### Scenario: Cena sem capa
+- **WHEN** o usuário importa um MP4 e abre a biblioteca
+- **THEN** a cena aparece com o primeiro quadro do vídeo como capa
+
+#### Scenario: Voltar ao quadro do vídeo
+- **WHEN** a cena tem uma capa escolhida e o usuário aciona "Usar o primeiro quadro do vídeo"
+- **THEN** a capa volta a ser o primeiro quadro
+
