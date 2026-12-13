@@ -27,6 +27,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Bibliotecas de sistema (ALSA do dubsim-audio)
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config ffmpeg
       - name: Formatação
         run: cargo fmt --all -- --check
       - name: Lint do núcleo
@@ -65,6 +67,8 @@ jobs:
         shell: pwsh
         working-directory: .
         run: ./scripts/baixar-ffmpeg.ps1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

@@ -49,6 +49,8 @@ jobs:
       - name: FFmpeg (sidecar do instalador)
         shell: pwsh
         run: ./scripts/baixar-ffmpeg.ps1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Dependências da interface
         working-directory: apps/desktop

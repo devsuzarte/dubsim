@@ -22,10 +22,13 @@ if ((Test-Path $ffmpegDestino) -and (Test-Path $ffprobeDestino) -and -not $Forca
 }
 
 Write-Host '==> Procurando o build LGPL win64 mais recente do BtbN...'
-$release = Invoke-RestMethod -Uri 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest' -Headers @{ 'User-Agent' = 'dubsim' }
+# O repositório mudou de BtbN/FFmpeg-Builds para FFmpeg-Builds/FFmpeg-Builds (a API redireciona).
+$cabecalhos = @{ 'User-Agent' = 'dubsim' }
+if ($env:GITHUB_TOKEN) { $cabecalhos['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+$release = Invoke-RestMethod -Uri 'https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/latest' -Headers $cabecalhos
 $asset = $release.assets |
-    Where-Object { $_.name -match '^ffmpeg-n[0-9.]+-latest-win64-lgpl-[0-9.]+\.zip$' } |
-    Sort-Object name -Descending |
+    Where-Object { $_.name -match '^ffmpeg-n[0-9.]+-.*-win64-lgpl-[0-9.]+\.zip$' } |
+    Sort-Object { [version]($_.name -replace '^.*-lgpl-([0-9.]+)\.zip$', '$1') } -Descending |
     Select-Object -First 1
 if (-not $asset) {
     Write-Host 'Não encontrei o pacote LGPL win64 (não "shared") no release latest.' -ForegroundColor Red
