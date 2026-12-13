@@ -134,6 +134,10 @@ export interface Projeto {
   takes: Take[];
   /** fala -> take ativo */
   active_takes: Record<string, string>;
+  /** personagem (faixa F) -> efeitos de voz das gravações dele; ausente = nenhum */
+  character_effects?: Record<string, CadeiaEfeitos>;
+  /** fala -> efeitos de voz só dela (somados aos do personagem) */
+  line_effects?: Record<string, CadeiaEfeitos>;
 }
 
 /** Edição pedida ao editor (enum `Edit` do Rust). */
@@ -165,6 +169,8 @@ export type Edicao =
   | { type: "trim_take"; take: string; trim_in_ms: Ms; duration_ms: Ms }
   | { type: "set_take_gain"; take: string; gain_db: number }
   | { type: "set_take_effects"; take: string; effects: CadeiaEfeitos }
+  | { type: "set_character_effects"; character: string; effects: CadeiaEfeitos }
+  | { type: "set_line_effects"; line: string; effects: CadeiaEfeitos }
   | { type: "set_active_take"; line: string; take: string };
 
 /** Projeto aberto no app: pasta absoluta + modelo + estado do desfazer. */
@@ -191,4 +197,14 @@ export interface ProjetoResumo {
   versao?: string;
   /** capa (caminho no PC): a escolhida ou o primeiro quadro do vídeo */
   capa?: string | null;
+}
+
+/** Pasta onde as cenas e gravações são guardadas (configuração do app, 13/12/2026). */
+export interface PastaDasCenas {
+  /** onde as próximas cenas e gravações vão */
+  atual: string;
+  /** Documentos\\DUBSIM */
+  padrao: string;
+  /** pastas usadas antes: as cenas delas continuam na biblioteca */
+  anteriores: string[];
 }

@@ -30,6 +30,8 @@ pub const TAXA: u32 = 48_000;
 /// Pré-roll e pós-roll da gravação (RF-DUB-05).
 pub const PRE_ROLL_MS: Ms = 3_000;
 pub const POS_ROLL_MS: Ms = 1_000;
+/// A gravação foi parada no pré-roll, antes de o microfone começar a gravar.
+pub const GRAVACAO_ANTES_DA_FALA: &str = "A gravação foi parada antes do início da fala.";
 
 /// Nomes dos eventos (espelhados em `src/servicos/nucleo.ts`, `EVENTOS`).
 pub mod evento {
@@ -40,6 +42,8 @@ pub mod evento {
     pub const PROJETO: &str = "projeto_atualizado";
     pub const EXPORTACAO: &str = "exportacao_progresso";
     pub const DISPOSITIVOS: &str = "dispositivos_mudaram";
+    /// Aviso para a interface mostrar (ex.: a cena da sala não pôde ser baixada).
+    pub const AVISO: &str = "aviso";
 }
 
 /// Saída de eventos para a interface (Tauri no app, gravador nos testes).
@@ -110,6 +114,29 @@ fn agora_ms() -> u64 {
         .unwrap_or_default()
 }
 
+const ARQUIVO_PASTAS: &str = "pastas.json";
+
+fn ler_config_pastas(dados: &Path) -> ConfigPastas {
+    fs::read(dados.join(ARQUIVO_PASTAS))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// A pasta escolhida para as cenas precisa ser absoluta e gravável (cria se faltar).
+pub fn validar_pasta_das_cenas(pasta: &Path) -> Resultado<PathBuf> {
+    if !pasta.is_absolute() {
+        return Err("Escolha uma pasta completa (com a letra do disco).".into());
+    }
+    fs::create_dir_all(pasta).map_err(|e| format!("Não foi possível usar essa pasta: {e}"))?;
+    let teste = pasta.join(".dubsim-teste-escrita");
+    fs::write(&teste, b"ok").map_err(|_| {
+        "O DUBSIM não consegue gravar nessa pasta. Escolha outra ou outro disco.".to_string()
+    })?;
+    let _ = fs::remove_file(&teste);
+    Ok(fs::canonicalize(pasta).unwrap_or_else(|_| pasta.to_path_buf()))
+}
+
 fn trava<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -117,7 +144,7 @@ fn trava<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Pastas usadas pelo app.
 #[derive(Debug, Clone)]
 pub struct Pastas {
-    /// Onde novos projetos são criados (Documentos\Simulador de Dublagem).
+    /// Onde novos projetos são criados (Documentos\DUBSIM).
     pub projetos: PathBuf,
     /// Dados do app (perfis, recentes, cache da LAN).
     pub dados: PathBuf,
@@ -168,13 +195,41 @@ pub struct App {
     perfis: Mutex<Option<dubsim_scoring::ProfileStore>>,
     perfil_atual: Mutex<Option<String>>,
     ultimo_registro: Mutex<Option<String>>,
+    /// Pasta onde novas cenas (e seus takes) são guardadas; o usuário pode trocar
+    /// (outro disco ou pasta, pedido de 13/12/2026). Começa em `pastas.projetos`.
+    pasta_projetos: Mutex<PathBuf>,
+}
+
+/// Pasta das cenas mostrada nas configurações.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq)]
+pub struct PastaDasCenas {
+    /// Onde as próximas cenas e gravações serão guardadas.
+    pub atual: String,
+    /// Pasta padrão (Documentos\DUBSIM).
+    pub padrao: String,
+    /// Pastas usadas antes: as cenas delas continuam na biblioteca.
+    pub anteriores: Vec<String>,
+}
+
+/// Configuração guardada em `dados/pastas.json`.
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
+struct ConfigPastas {
+    #[serde(default)]
+    projetos: Option<PathBuf>,
+    #[serde(default)]
+    anteriores: Vec<PathBuf>,
 }
 
 impl App {
     pub fn new(emissor: Arc<dyn Emissor>, pastas: Pastas) -> Arc<Self> {
         let _ = fs::create_dir_all(&pastas.projetos);
         let _ = fs::create_dir_all(&pastas.dados);
+        let escolhida = ler_config_pastas(&pastas.dados)
+            .projetos
+            .filter(|p| fs::create_dir_all(p).is_ok() && p.is_dir())
+            .unwrap_or_else(|| pastas.projetos.clone());
         Arc::new(Self {
+            pasta_projetos: Mutex::new(escolhida),
             emissor,
             pastas,
             projeto: Mutex::new(None),
@@ -191,6 +246,20 @@ impl App {
             perfil_atual: Mutex::new(None),
             ultimo_registro: Mutex::new(None),
         })
+    }
+
+    /// Aviso em PT-BR para a interface (vira um toast).
+    pub fn avisar(&self, titulo: &str, mensagem: &str) {
+        self.avisar_em(None, titulo, mensagem);
+    }
+
+    /// Aviso ligado a uma parte da interface (`"cena"`: baixar a cena da sala, mostrado em
+    /// popup na própria sala).
+    pub fn avisar_em(&self, contexto: Option<&str>, titulo: &str, mensagem: &str) {
+        self.emitir(
+            evento::AVISO,
+            &serde_json::json!({ "titulo": titulo, "mensagem": mensagem, "contexto": contexto }),
+        );
     }
 
     pub fn emitir<T: Serialize>(&self, evento: &str, payload: &T) {
@@ -324,7 +393,7 @@ impl App {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Projeto".into());
-        let pasta = pasta_livre(&self.pastas.projetos, &nome);
+        let pasta = pasta_livre(&self.pasta_projetos(), &nome);
         let midia = pasta.join("midia");
         fs::create_dir_all(&midia)
             .map_err(|e| format!("Não foi possível criar a pasta do projeto: {e}"))?;
@@ -442,24 +511,16 @@ impl App {
     /// Biblioteca: apaga a pasta da cena (só dentro da pasta de projetos do app).
     /// Pasta de uma cena da biblioteca (recusa caminhos fora dela).
     fn pasta_da_biblioteca(&self, pasta: &Path) -> Resultado<PathBuf> {
-        let raiz = fs::canonicalize(&self.pastas.projetos).map_err(|e| e.to_string())?;
         let alvo = fs::canonicalize(pasta).map_err(|_| "Essa cena não existe mais.".to_string())?;
-        if alvo == raiz
-            || !alvo.starts_with(&raiz)
-            || !alvo.join(dubsim_project::PROJECT_FILE).is_file()
-        {
+        if !self.dentro_da_biblioteca(&alvo) {
             return Err("Essa pasta não é uma cena da biblioteca.".into());
         }
         Ok(alvo)
     }
 
     pub fn remover_da_biblioteca(self: &Arc<Self>, pasta: &Path) -> Resultado<()> {
-        let raiz = fs::canonicalize(&self.pastas.projetos).map_err(|e| e.to_string())?;
         let alvo = fs::canonicalize(pasta).map_err(|_| "Essa cena não existe mais.".to_string())?;
-        if alvo == raiz
-            || !alvo.starts_with(&raiz)
-            || !alvo.join(dubsim_project::PROJECT_FILE).is_file()
-        {
+        if !self.dentro_da_biblioteca(&alvo) {
             return Err("Só dá para remover cenas da biblioteca do app.".into());
         }
         let aberta = trava(&self.projeto)
@@ -532,8 +593,12 @@ impl App {
 
     /// RF-LAN-14: procura na biblioteca a cena de id `cena` na revisão `versao`.
     pub fn procurar_cena(&self, cena: &str, versao: &str) -> Option<PathBuf> {
-        let entradas = fs::read_dir(&self.pastas.projetos).ok()?;
-        for e in entradas.flatten() {
+        let entradas = self
+            .raizes_da_biblioteca()
+            .into_iter()
+            .filter_map(|r| fs::read_dir(r).ok())
+            .flat_map(|d| d.flatten());
+        for e in entradas {
             let pasta = e.path();
             if let Ok(p) = dubsim_project::load(&pasta) {
                 if p.id.as_str() == cena && p.revision() == versao {
@@ -576,7 +641,7 @@ impl App {
         crate::sessao::gravar_duravel(&arquivo, bytes)?;
         let r = (|| {
             let manifesto = dubsim_project::ler_manifesto(&arquivo).map_err(|e| e.to_string())?;
-            let pasta = pasta_livre(&self.pastas.projetos, &manifesto.nome);
+            let pasta = pasta_livre(&self.pasta_projetos(), &manifesto.nome);
             dubsim_project::importar_pacote(&arquivo, &pasta).map_err(|e| e.to_string())?;
             Ok(pasta)
         })();
@@ -692,7 +757,7 @@ impl App {
     /// RF-PRJ-10: importa um pacote `.dub` para a biblioteca e abre a cena.
     pub fn importar_pacote(self: &Arc<Self>, caminho: &Path) -> Resultado<ProjetoAberto> {
         let manifesto = dubsim_project::ler_manifesto(caminho).map_err(|e| e.to_string())?;
-        let pasta = pasta_livre(&self.pastas.projetos, &manifesto.nome);
+        let pasta = pasta_livre(&self.pasta_projetos(), &manifesto.nome);
         let projeto =
             dubsim_project::importar_pacote(caminho, &pasta).map_err(|e| e.to_string())?;
         let aberto = self.ativar(pasta, projeto, false);
@@ -731,10 +796,12 @@ impl App {
             .map(|r| (r.pasta, r.classificacao))
             .collect();
         let mut lista = Vec::new();
-        let Ok(entradas) = fs::read_dir(&self.pastas.projetos) else {
-            return lista;
-        };
-        for e in entradas.flatten() {
+        let entradas = self
+            .raizes_da_biblioteca()
+            .into_iter()
+            .filter_map(|r| fs::read_dir(r).ok())
+            .flat_map(|d| d.flatten());
+        for e in entradas {
             let pasta = e.path();
             let arquivo = pasta.join(dubsim_project::PROJECT_FILE);
             let Ok(p) = dubsim_project::load(&pasta) else {
@@ -795,6 +862,72 @@ impl App {
             remover_capas(&pasta);
         }
         Ok(())
+    }
+
+    // ------------------------------------------------------------------ pasta das cenas
+
+    /// Onde as próximas cenas (e os takes delas) serão guardadas.
+    pub fn pasta_projetos(&self) -> PathBuf {
+        trava(&self.pasta_projetos).clone()
+    }
+
+    /// Pastas lidas pela biblioteca: a atual primeiro, depois a padrão e as usadas antes
+    /// (as cenas que já estavam nelas não somem ao trocar de pasta).
+    fn raizes_da_biblioteca(&self) -> Vec<PathBuf> {
+        let mut r = vec![self.pasta_projetos(), self.pastas.projetos.clone()];
+        r.extend(ler_config_pastas(&self.pastas.dados).anteriores);
+        let mut vistas = std::collections::BTreeSet::new();
+        r.retain(|p| {
+            let chave = fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+            p.is_dir() && vistas.insert(chave)
+        });
+        r
+    }
+
+    /// A pasta é uma cena dentro de uma das pastas da biblioteca?
+    fn dentro_da_biblioteca(&self, alvo: &Path) -> bool {
+        alvo.join(dubsim_project::PROJECT_FILE).is_file()
+            && self.raizes_da_biblioteca().iter().any(|r| {
+                fs::canonicalize(r).is_ok_and(|raiz| alvo != raiz && alvo.starts_with(&raiz))
+            })
+    }
+
+    pub fn pasta_das_cenas(&self) -> PastaDasCenas {
+        let atual = self.pasta_projetos();
+        let anteriores = self
+            .raizes_da_biblioteca()
+            .into_iter()
+            .filter(|p| p != &atual && p != &self.pastas.projetos)
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        PastaDasCenas {
+            atual: atual.to_string_lossy().into_owned(),
+            padrao: self.pastas.projetos.to_string_lossy().into_owned(),
+            anteriores,
+        }
+    }
+
+    /// Troca a pasta onde as próximas cenas e gravações serão guardadas (outro disco ou
+    /// pasta). `None` volta à pasta padrão. As cenas já criadas ficam onde estão e
+    /// continuam na biblioteca.
+    pub fn definir_pasta_das_cenas(&self, pasta: Option<&Path>) -> Resultado<PastaDasCenas> {
+        let nova = match pasta {
+            None => self.pastas.projetos.clone(),
+            Some(p) => validar_pasta_das_cenas(p)?,
+        };
+        let antiga = self.pasta_projetos();
+        let mut cfg = ler_config_pastas(&self.pastas.dados);
+        if antiga != nova && antiga != self.pastas.projetos && !cfg.anteriores.contains(&antiga) {
+            cfg.anteriores.push(antiga);
+        }
+        cfg.anteriores.retain(|p| p != &nova);
+        cfg.projetos = (nova != self.pastas.projetos).then(|| nova.clone());
+        let _ = fs::create_dir_all(&self.pastas.dados);
+        let bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| e.to_string())?;
+        fs::write(self.pastas.dados.join(ARQUIVO_PASTAS), bytes)
+            .map_err(|e| format!("Não foi possível guardar a pasta escolhida: {e}"))?;
+        *trava(&self.pasta_projetos) = nova;
+        Ok(self.pasta_das_cenas())
     }
 
     // ------------------------------------------------------------------ recentes
@@ -963,6 +1096,20 @@ impl App {
         Ok(())
     }
 
+    /// Ensaio só com o instrumental (A1, A2…; sem a voz original), para cantar junto
+    /// (pedido de 13/12/2026).
+    pub fn ouvir_instrumental(self: &Arc<Self>, fala: &str) -> Resultado<()> {
+        let linha = self.fala(fala)?;
+        let motor = self.carregar_mix_trecho(
+            MixPurpose::Recording {
+                line: linha.id.clone(),
+            },
+            Some((linha.start_ms.saturating_sub(500), linha.end_ms + 300)),
+        )?;
+        motor.play(linha.start_ms.saturating_sub(500), Some(linha.end_ms + 300));
+        Ok(())
+    }
+
     pub fn ouvir_take(self: &Arc<Self>, take: &str) -> Resultado<()> {
         let (inicio, fim) = {
             let g = trava(&self.projeto);
@@ -977,14 +1124,17 @@ impl App {
             let inicio = t.start_ms + t.trim_in_ms;
             (inicio, inicio + t.duration_ms)
         };
-        // só a gravação pedida: sem a cena e sem as vozes dos outros (nem takes antigos)
+        // a gravação pedida com as camadas de fundo (sem o A0 e sem outros takes). Começa
+        // com o mesmo pré-roll da gravação (pedido de 02/12/2026): o jogador ouve a entrada
+        // e confere se a voz encaixa no tempo.
+        let de = inicio.saturating_sub(PRE_ROLL_MS);
         let motor = self.carregar_mix_trecho(
             MixPurpose::Take {
                 take: dubsim_domain::TakeId::new(take),
             },
-            Some((inicio, fim)),
+            Some((de, fim)),
         )?;
-        motor.play(inicio, Some(fim));
+        motor.play(de, Some(fim));
         Ok(())
     }
 
@@ -1000,7 +1150,73 @@ impl App {
             .map_err(|e| e.to_string())?;
         trava(&self.entradas).insert(participante.into(), id.into());
         trava(&self.entradas_abertas).insert(participante.into());
+        self.guardar_microfone(participante, id);
         Ok(())
+    }
+
+    fn arquivo_microfones(&self) -> PathBuf {
+        self.pastas.dados.join("microfones.json")
+    }
+
+    /// Microfone escolhido por jogador, guardado neste PC: o app não troca sozinho para o
+    /// "padrão" do Windows a cada tela ou rodada.
+    fn microfones_salvos(&self) -> BTreeMap<String, String> {
+        fs::read(self.arquivo_microfones())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn guardar_microfone(&self, participante: &str, id: &str) {
+        let mut m = self.microfones_salvos();
+        m.insert(participante.to_string(), id.to_string());
+        // o último escolhido vale para quem ainda não escolheu (ex.: novo id de sala)
+        m.insert("*".into(), id.to_string());
+        let _ = fs::create_dir_all(&self.pastas.dados);
+        if let Ok(b) = serde_json::to_vec_pretty(&m) {
+            let _ = fs::write(self.arquivo_microfones(), b);
+        }
+    }
+
+    /// Microfone a usar para o jogador: o escolhido agora, o guardado deste jogador, o
+    /// último escolhido neste PC ou, se nenhum desses estiver ligado, o padrão.
+    fn microfone_de(&self, participante: &str, lista: &dubsim_audio::Devices) -> Option<String> {
+        let ligado = |id: &String| lista.entradas.iter().any(|d| &d.id == id);
+        let salvos = self.microfones_salvos();
+        trava(&self.entradas)
+            .get(participante)
+            .cloned()
+            .filter(ligado)
+            .or_else(|| salvos.get(participante).cloned().filter(ligado))
+            .or_else(|| salvos.get("*").cloned().filter(ligado))
+            .or_else(|| {
+                lista
+                    .entradas
+                    .iter()
+                    .find(|d| d.padrao)
+                    .map(|d| d.id.clone())
+            })
+            .or_else(|| lista.entradas.first().map(|d| d.id.clone()))
+    }
+
+    /// Abre o microfone do jogador (para o medidor de nível) sem trocar o que já está
+    /// aberto. Devolve o id do microfone em uso.
+    pub fn abrir_entrada(self: &Arc<Self>, participante: &str) -> Resultado<Option<String>> {
+        if trava(&self.entradas_abertas).contains(participante) {
+            if let Some(id) = trava(&self.entradas).get(participante).cloned() {
+                return Ok(Some(id));
+            }
+        }
+        let motor = self.motor()?;
+        let Some(id) = self.microfone_de(participante, &motor.devices()) else {
+            return Ok(None);
+        };
+        motor
+            .set_input(&ParticipantId::new(participante), Some(&id))
+            .map_err(|e| e.to_string())?;
+        trava(&self.entradas).insert(participante.into(), id.clone());
+        trava(&self.entradas_abertas).insert(participante.into());
+        Ok(Some(id))
     }
 
     /// Entrada virtual (sem microfone) para testes de ponta a ponta.
@@ -1015,6 +1231,12 @@ impl App {
             .map_err(|e| e.to_string())?;
         trava(&self.entradas_abertas).insert(participante.into());
         Ok(v)
+    }
+
+    /// Volume de escuta (0 a 2): só o que o jogador ouve; não muda takes nem exportação.
+    pub fn volume_saida(self: &Arc<Self>, volume: f32) -> Resultado<()> {
+        self.motor()?.set_output_volume(volume);
+        Ok(())
     }
 
     pub fn escolher_saida(self: &Arc<Self>, id: &str) -> Resultado<()> {
@@ -1056,10 +1278,13 @@ impl App {
         )?;
         let participante_id = ParticipantId::new(participante);
         if !trava(&self.entradas_abertas).contains(participante) {
-            let entrada = trava(&self.entradas).get(participante).cloned();
+            let entrada = self.microfone_de(participante, &motor.devices());
             motor
                 .set_input(&participante_id, entrada.as_deref())
                 .map_err(|e| e.to_string())?;
+            if let Some(id) = entrada {
+                trava(&self.entradas).insert(participante.into(), id);
+            }
             trava(&self.entradas_abertas).insert(participante.into());
         }
 
@@ -1084,10 +1309,9 @@ impl App {
 
         let inicio = linha.start_ms.saturating_sub(PRE_ROLL_MS);
         let fim = linha.end_ms + POS_ROLL_MS;
+        // O pré-roll e o pós-roll tocam, mas o microfone só grava a janela da fala
+        // (pedido de 02/12/2026): a gravação começa no início da fala e para no fim dela.
         motor.play(inicio, Some(fim));
-        motor
-            .start_recording(&participante_id, &arquivo)
-            .map_err(|e| e.to_string())?;
 
         let parar = Arc::new(AtomicBool::new(false));
         let slot: SlotTake = Arc::new(Mutex::new(None));
@@ -1101,6 +1325,8 @@ impl App {
         );
         let fim_thread = thread::spawn(move || {
             let mut ultimo = None;
+            let mut gravando = false;
+            let mut gravado: Option<Resultado<dubsim_audio::RecordedTake>> = None;
             loop {
                 let pos = motor2.position_ms();
                 let falta = f2.start_ms.saturating_sub(pos);
@@ -1126,18 +1352,59 @@ impl App {
                         },
                     );
                 }
+                if !gravando && gravado.is_none() && pos >= f2.start_ms && pos < f2.end_ms {
+                    match motor2.start_recording(&participante_id, &arquivo) {
+                        Ok(()) => gravando = true,
+                        Err(e) => {
+                            gravado = Some(Err(e.to_string()));
+                            break;
+                        }
+                    }
+                }
+                if gravando && pos >= f2.end_ms {
+                    gravado = Some(
+                        motor2
+                            .stop_recording(&participante_id)
+                            .map_err(|e| e.to_string()),
+                    );
+                    gravando = false;
+                }
                 if parar2.load(Ordering::SeqCst) || pos >= fim || !motor2.is_playing() {
                     break;
                 }
-                thread::sleep(Duration::from_millis(15));
+                // perto do início ou do fim da fala, olha o relógio mais vezes
+                let perto = if gravando {
+                    f2.end_ms.saturating_sub(pos) < 40
+                } else {
+                    gravado.is_none() && falta < 40
+                };
+                thread::sleep(Duration::from_millis(if perto { 1 } else { 15 }));
             }
             motor2.pause();
-            let r = app.concluir_take(&p2, &f2, TakeId::new(take_id), &motor2);
+            if gravando {
+                gravado = Some(
+                    motor2
+                        .stop_recording(&participante_id)
+                        .map_err(|e| e.to_string()),
+                );
+            }
+            let r = match gravado {
+                Some(Ok(g)) => app.concluir_take(&p2, &f2, TakeId::new(take_id), g),
+                Some(Err(e)) => Err(e),
+                None => Err(GRAVACAO_ANTES_DA_FALA.to_string()),
+            };
             let estado = match &r {
                 Ok(_) => EstadoGravacao {
                     participante: p2.clone(),
                     fala: f2.id.to_string(),
                     fase: "concluida",
+                    contagem: None,
+                    mensagem: None,
+                },
+                Err(e) if e == GRAVACAO_ANTES_DA_FALA => EstadoGravacao {
+                    participante: p2.clone(),
+                    fala: f2.id.to_string(),
+                    fase: "cancelada",
                     contagem: None,
                     mensagem: None,
                 },
@@ -1168,11 +1435,8 @@ impl App {
         participante: &str,
         linha: &dubsim_domain::Line,
         take_id: TakeId,
-        motor: &AudioEngine,
+        gravado: dubsim_audio::RecordedTake,
     ) -> Resultado<TakeGravado> {
-        let gravado = motor
-            .stop_recording(&ParticipantId::new(participante))
-            .map_err(|e| e.to_string())?;
         let audio = dubsim_audio::wav::read_wav(&gravado.path).map_err(|e| e.to_string())?;
         let mono = mono(&audio.samples, audio.channels);
         let janela = dubsim_scoring::TakeWindow {
@@ -1211,7 +1475,11 @@ impl App {
             source: fonte.id.clone(),
             start_ms: gravado.timeline_start_ms,
             trim_in_ms: 0,
-            duration_ms: gravado.duration_ms,
+            // o gravador para alguns ms depois do fim da fala: o take termina no fim dela
+            duration_ms: match linha.end_ms.saturating_sub(gravado.timeline_start_ms) {
+                0 => gravado.duration_ms,
+                ate_o_fim => gravado.duration_ms.min(ate_o_fim),
+            },
             gain_db: 0.0,
             effects: Default::default(),
             score: Some(guardada.clone()),
@@ -1301,6 +1569,77 @@ impl App {
             };
         }
         f(store, &mut atual)
+    }
+
+    /// Identificador deste computador (gerado uma vez e guardado nos dados do app). Junto
+    /// com o perfil forma o id na sala da rede: estável para voltar à sala depois de cair.
+    pub fn id_maquina(&self) -> String {
+        let arquivo = self.pastas.dados.join("maquina.id");
+        if let Ok(t) = fs::read_to_string(&arquivo) {
+            let t = t.trim();
+            if !t.is_empty() && t.len() <= 32 && t.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return t.to_string();
+            }
+        }
+        let novo = format!(
+            "{:x}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos() ^ u128::from(std::process::id()) << 64)
+                .unwrap_or_default()
+                % 0xffff_ffff_ffff
+        );
+        let _ = fs::create_dir_all(&self.pastas.dados);
+        let _ = fs::write(&arquivo, &novo);
+        novo
+    }
+
+    fn arquivo_sala_recente(&self) -> PathBuf {
+        self.pastas.dados.join("sala_recente.json")
+    }
+
+    /// Guarda a sala em que este PC entrou (para oferecer a volta ao abrir o app).
+    pub fn guardar_sala_recente(&self, sala: &crate::dto::SalaRecente) {
+        let _ = fs::create_dir_all(&self.pastas.dados);
+        if let Ok(b) = serde_json::to_vec_pretty(sala) {
+            let _ = fs::write(self.arquivo_sala_recente(), b);
+        }
+    }
+
+    /// Sala em andamento de que este PC saiu sem querer (app fechado, queda), se for das
+    /// últimas 12 horas.
+    pub fn sala_recente(&self) -> Option<crate::dto::SalaRecente> {
+        let s: crate::dto::SalaRecente =
+            serde_json::from_slice(&fs::read(self.arquivo_sala_recente()).ok()?).ok()?;
+        (agora_ms().saturating_sub(s.quando_ms) < 12 * 60 * 60 * 1000).then_some(s)
+    }
+
+    /// Saiu da sala de propósito (ou não quer voltar): não oferece mais a volta.
+    pub fn esquecer_sala_recente(&self) {
+        let _ = fs::write(self.arquivo_sala_recente(), b"null");
+    }
+
+    /// Foto do perfil atual como data URL (para mostrar aos amigos na sala). Sem foto ou
+    /// grande demais (mais de 280 KB), `None`.
+    pub fn foto_do_perfil(&self) -> Option<String> {
+        let caminho = self.perfil_atual().ok()?.avatar?;
+        let bytes = fs::read(&caminho).ok()?;
+        if bytes.is_empty() || bytes.len() > 280 * 1024 {
+            return None;
+        }
+        let tipo = match Path::new(&caminho)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("gif") => "image/gif",
+            Some("webp") => "image/webp",
+            _ => return None,
+        };
+        Some(format!("data:{tipo};base64,{}", base64(&bytes)))
     }
 
     pub fn perfil_atual(&self) -> Resultado<dubsim_scoring::Profile> {
@@ -1713,6 +2052,30 @@ impl App {
         })?;
         Ok(())
     }
+}
+
+/// Base64 padrão (com `=`), para as fotos em data URL.
+pub fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 /// Mistura os canais em mono para a pontuação.

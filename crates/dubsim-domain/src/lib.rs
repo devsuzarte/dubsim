@@ -1,4 +1,4 @@
-//! Domínio do Simulador de Dublagem: tipos puros, sem I/O e sem APIs de plataforma.
+//! Domínio do DUBSIM: tipos puros, sem I/O e sem APIs de plataforma.
 //!
 //! - Identificadores (`SceneId`, `CharacterId`, `LineId`, `TakeId`,
 //!   `ParticipantId`, `SessionId`) e tempo em milissegundos (`Ms`).

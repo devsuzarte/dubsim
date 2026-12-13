@@ -33,7 +33,10 @@ pub use command::Command;
 pub use event::{
     ConsolidationReport, ConsolidationTrigger, DeliveredTake, Event, FilledLine, LeaveReason,
 };
-pub use host::{HostSession, SessionConfig, DEFAULT_MAX_PARTICIPANTS, MAX_SPECTATORS};
+pub use host::{
+    HostSession, SessionConfig, DEFAULT_MAX_PARTICIPANTS, LAN_MAX_PARTICIPANTS, MAX_AVATAR_CHARS,
+    MAX_SPECTATORS,
+};
 pub use log::{read_log, EventLog, LogEntry, LogReadError, LogRecord};
 pub use protocol::{
     check_protocol_version, CommandEnvelope, Envelope, EventEnvelope, ProtocolError,
@@ -90,6 +93,19 @@ impl SessionState {
 pub struct ParticipantView {
     pub id: ParticipantId,
     pub name: String,
+    /// Foto do jogador (imagem pequena em data URL), se ele tiver uma.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+}
+
+impl ParticipantView {
+    pub fn new(id: ParticipantId, name: impl Into<String>) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            avatar: None,
+        }
+    }
 }
 
 /// CONTRATO: fotografia serializável do estado da sessão, enviada à interface.
@@ -135,6 +151,30 @@ pub struct SessionView {
     /// Cenas indicadas pelos participantes para o host escolher.
     #[serde(default)]
     pub suggestions: Vec<SceneSuggestion>,
+    /// Participantes que caíram e ainda não voltaram (continuam na sala).
+    #[serde(default)]
+    pub offline: BTreeSet<ParticipantId>,
+    /// Quem já tem a dublagem final neste PC (revisão).
+    #[serde(default)]
+    pub final_ready: BTreeSet<ParticipantId>,
+    /// Quanto da dublagem final já chegou em cada PC (0 a 99; quem está em `final_ready`
+    /// tem tudo).
+    #[serde(default)]
+    pub final_progress: BTreeMap<ParticipantId, u8>,
+    /// Sala de espera: quem está pronto para assistir à dublagem final.
+    #[serde(default)]
+    pub ready_to_watch: BTreeSet<ParticipantId>,
+}
+
+impl SessionView {
+    /// Dubladores: participantes com ao menos um personagem. Quem não tem personagem
+    /// assiste (espectador), inclusive quem chega com a dublagem em andamento.
+    pub fn dubbers(&self) -> Vec<&ParticipantView> {
+        self.participants
+            .iter()
+            .filter(|p| self.assignments.values().any(|dono| dono == &p.id))
+            .collect()
+    }
 }
 
 /// CONTRATO: situação da cena da sala num participante.

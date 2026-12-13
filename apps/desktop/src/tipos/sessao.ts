@@ -18,6 +18,8 @@ export type SessionState =
 export interface ParticipantView {
   id: string;
   name: string;
+  /** foto do jogador (data URL), se ele tiver uma */
+  avatar?: string | null;
 }
 
 /** `SessionView`: fotografia do estado da sessão enviada pelo núcleo. */
@@ -52,6 +54,14 @@ export interface SessionView {
   scene_status: Record<string, SituacaoCena>;
   /** cenas indicadas pelos participantes */
   suggestions: CenaIndicada[];
+  /** quem caiu e ainda não voltou (continua na sala, com personagens e gravações) */
+  offline: string[];
+  /** quem já tem a dublagem final neste PC (sala de espera) */
+  final_ready: string[];
+  /** quanto do vídeo final já chegou em cada PC (0 a 99); quem está em final_ready tem tudo */
+  final_progress: Record<string, number>;
+  /** sala de espera: quem está pronto para assistir */
+  ready_to_watch: string[];
 }
 
 /** `Script` (dubsim-domain) */

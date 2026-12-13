@@ -1,4 +1,4 @@
-//! Shell Tauri do Simulador de Dublagem (ADR-0011 §1 e §2).
+//! Shell Tauri do DUBSIM (ADR-0011 §1 e §2).
 //!
 //! Esta crate só liga a interface ao núcleo: cada comando abaixo chama o [`app::App`],
 //! que delega às crates do núcleo. Nenhuma regra de negócio fica aqui nem no
@@ -74,12 +74,17 @@ comando!(reproducao_tocar(de_ms: u64, ate_ms: Option<u64>, com_gravacoes: Option
 comando!(reproducao_pausar() -> () => |a| a.pausar());
 comando!(reproducao_posicionar(ms: u64) -> () => |a| a.posicionar(ms));
 comando!(estudio_ouvir_original(fala: String) -> () => |a| a.ouvir_original(&fala));
+comando!(estudio_ouvir_instrumental(fala: String) -> () => |a| a.ouvir_instrumental(&fala));
+comando!(config_pasta_das_cenas() -> app::PastaDasCenas => |a| Ok(a.pasta_das_cenas()));
+comando!(config_definir_pasta_das_cenas(pasta: Option<String>) -> app::PastaDasCenas => |a| a.definir_pasta_das_cenas(pasta.as_deref().map(Path::new)));
 comando!(estudio_ouvir_take(take: String) -> () => |a| a.ouvir_take(&take));
 
 // Dispositivos
 comando!(dispositivos_listar() -> Dispositivos => |a| a.dispositivos());
+comando!(dispositivo_abrir_entrada(participante: String) -> Option<String> => |a| a.abrir_entrada(&participante));
 comando!(dispositivo_escolher_entrada(participante: String, entrada_id: String) -> () => |a| a.escolher_entrada(&participante, &entrada_id));
 comando!(dispositivo_escolher_saida(saida_id: String) -> () => |a| a.escolher_saida(&saida_id));
+comando!(dispositivo_volume_saida(volume: f32) -> () => |a| a.volume_saida(volume));
 
 // Sessão
 comando!(sessao_iniciar(modo: String, jogadores: Vec<JogadorLocal>) -> SessionView => |a| {
@@ -87,7 +92,9 @@ comando!(sessao_iniciar(modo: String, jogadores: Vec<JogadorLocal>) -> SessionVi
     a.sessoes.iniciar(&a, modo, &jogadores)
 });
 comando!(sessao_lan_entrar(codigo_ou_endereco: String, nome: String, espectador: Option<bool>) -> SessionView => |a| a.sessoes.entrar_lan(&a, &codigo_ou_endereco, &nome, espectador.unwrap_or(false)));
-comando!(sessao_sair() -> () => |a| { a.sessoes.sair(); Ok(()) });
+comando!(sessao_sair() -> () => |a| { a.esquecer_sala_recente(); a.sessoes.sair(); Ok(()) });
+comando!(sala_recente() -> Option<SalaRecente> => |a| Ok(a.sala_recente()));
+comando!(sala_recente_esquecer() -> () => |a| { a.esquecer_sala_recente(); Ok(()) });
 comando!(sessao_lan_info() -> Option<InfoSalaLan> => |a| Ok(a.sessoes.info_lan()));
 comando!(sala_baixar_cena() -> () => |a| a.sessoes.baixar_cena());
 comando!(sala_indicar_cena(pasta: String) -> SessionView => |a| a.sessoes.indicar_cena(&a, Path::new(&pasta)));
@@ -124,6 +131,9 @@ comando!(perfil_escolher(id: String) -> dubsim_scoring::Profile => |a| a.escolhe
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // atualização automática: baixa o instalador assinado das releases do GitHub
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let caminhos = app.path();
             let documentos = caminhos
@@ -133,8 +143,14 @@ pub fn run() {
             let dados = caminhos
                 .app_data_dir()
                 .unwrap_or_else(|_| documentos.join(".dubsim"));
+            // nome oficial: DUBSIM. Quem já tinha cenas na pasta antiga continua com ela.
+            let antiga = documentos.join("Simulador de Dublagem");
             let pastas = Pastas {
-                projetos: documentos.join("Simulador de Dublagem"),
+                projetos: if antiga.is_dir() {
+                    antiga
+                } else {
+                    documentos.join("DUBSIM")
+                },
                 dados,
             };
             let nucleo = App::new(Arc::new(EmissorTauri(app.handle().clone())), pastas);
@@ -174,14 +190,21 @@ pub fn run() {
             reproducao_pausar,
             reproducao_posicionar,
             estudio_ouvir_original,
+            estudio_ouvir_instrumental,
+            config_pasta_das_cenas,
+            config_definir_pasta_das_cenas,
             estudio_ouvir_take,
             dispositivos_listar,
             dispositivo_escolher_entrada,
+            dispositivo_abrir_entrada,
             dispositivo_escolher_saida,
+            dispositivo_volume_saida,
             sessao_iniciar,
             sessao_lan_entrar,
             sessao_lan_info,
             sessao_sair,
+            sala_recente,
+            sala_recente_esquecer,
             sala_baixar_cena,
             sala_indicar_cena,
             sala_trocar_cena,
@@ -208,7 +231,7 @@ pub fn run() {
             aparencia_imagem_fundo,
         ])
         .run(tauri::generate_context!())
-        .expect("erro ao iniciar o Simulador de Dublagem");
+        .expect("erro ao iniciar o DUBSIM");
 }
 
 #[cfg(test)]

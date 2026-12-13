@@ -143,6 +143,20 @@ O nome do projeto, no topo do editor, SHALL ser editável: clicar abre o campo, 
 - **WHEN** o usuário clica no nome, digita "Ponte final" e clica fora
 - **THEN** o projeto passa a se chamar "Ponte final"
 
+### Requirement: RF-EDT-23 Editar a fala depois de criada
+O popup da fala (ferramenta Editar, ou clicar de novo numa fala já selecionada) SHALL permitir trocar o personagem (inclusive por um novo, criado ali) e o texto, salvando com "Salvar alterações" ou Enter. A altura de cada faixa (A0, F1, F2…, A1…) SHALL ser ajustável arrastando a borda de baixo do nome da faixa; duplo clique volta ao padrão, e a altura fica guardada neste PC.
+
+#### Scenario: Trocar personagem e texto
+- **WHEN** o usuário abre a Fala 1 com Editar, escolhe "Piloto", muda o texto e clica em "Salvar alterações"
+- **THEN** a fala passa para a faixa F do Piloto com o texto novo, e a ação pode ser desfeita
+
+### Requirement: RF-EDT-24 Efeito em uma fala só
+Com a ferramenta Efeitos (E), clicar numa fala SHALL abrir só os efeitos daquela fala ("Efeitos desta fala"); eles valem só para a voz gravada nela e somam-se aos da faixa F. Falas curtas MUST continuar clicáveis.
+
+#### Scenario: Reverb só na Fala 2
+- **WHEN** o usuário escolhe Efeitos, clica na Fala 2 e liga o Reverb
+- **THEN** só a Fala 2 ganha o reverb (`set_line_effects`), e as outras falas do personagem não mudam
+
 ## REMOVED Requirements
 
 ### Requirement: RF-EDT-03 Troca de take por fala

@@ -21,7 +21,7 @@ function caminhoUnico(r: string | string[] | null): string | null {
 }
 
 /** Diálogos do sistema via @tauri-apps/plugin-dialog. */
-const dialogosTauri: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | "escolherArquivoAudio" | "escolherImagem" | "escolherPastaProjeto" | "escolherDestino"> = {
+const dialogosTauri: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | "escolherArquivoAudio" | "escolherImagem" | "escolherPastaProjeto" | "escolherPastaDasCenas" | "escolherDestino"> = {
   async escolherArquivoMp4() {
     const r = await open({
       title: "Escolha o vídeo MP4",
@@ -62,6 +62,10 @@ const dialogosTauri: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | 
   },
   async escolherPastaProjeto() {
     const r = await open({ title: "Escolha a pasta do projeto", multiple: false, directory: true });
+    return caminhoUnico(r);
+  },
+  async escolherPastaDasCenas() {
+    const r = await open({ title: "Onde guardar as cenas e gravações", multiple: false, directory: true });
     return caminhoUnico(r);
   },
   async escolherDestino(nomeSugerido, extensao) {

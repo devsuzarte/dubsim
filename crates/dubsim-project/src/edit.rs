@@ -144,6 +144,17 @@ pub enum Edit {
         take: TakeId,
         effects: CadeiaConfig,
     },
+    /// Efeitos de voz da faixa F do personagem (valem para as gravações das falas dele).
+    /// Cadeia vazia remove.
+    SetCharacterEffects {
+        character: CharacterId,
+        effects: CadeiaConfig,
+    },
+    /// Efeitos de voz de uma fala (somados aos do personagem). Cadeia vazia remove.
+    SetLineEffects {
+        line: LineId,
+        effects: CadeiaConfig,
+    },
     /// Escolhe o take ativo da fala (RF-EDT-03).
     SetActiveTake {
         line: LineId,

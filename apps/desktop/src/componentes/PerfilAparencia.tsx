@@ -1,5 +1,5 @@
-// "Perfil e aparência": abas Usuário (foto com recorte e nome) e Sistema (cores, fundo e
-// idioma, para todos os perfis deste PC). A prévia aparece enquanto edita; só
+// "Perfil e aparência": abas Usuário (foto com recorte e nome) e Sistema (cores, fundo,
+// idioma e pasta das cenas, para todos os perfis deste PC). A prévia aparece enquanto edita; só
 // grava em "Salvar". Trocar o idioma vale depois de salvar.
 import { useEffect, useState } from "react";
 import { useAcao, useApp } from "../estado/contexto";
@@ -12,6 +12,7 @@ import { ErroNoCampo } from "./Basicos";
 import { FotoRecorte } from "./FotoRecorte";
 import { Icone } from "./Icone";
 import { Modal } from "./Modal";
+import { PastaDasCenas } from "./PastaDasCenas";
 import { useEscolherImagem } from "./EscolherImagem";
 
 type Aba = "usuario" | "sistema";
@@ -110,14 +111,16 @@ export function PerfilAparencia({ aberto, aoFechar }: { aberto: boolean; aoFecha
             <div className="perfil-edicao__topo">
               <Avatar nome={nome || perfil.nome} foto={perfil.avatar} className="perfil__avatar perfil__avatar--grande" />
               <div className="perfil-edicao__botoes">
-                <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => void escolherFoto()} disabled={ocupado}>
-                  <Icone nome="imagem" tamanho={16} /> {perfil.avatar ? tr("Trocar foto") : tr("Escolher foto")}
-                </button>
-                {perfil.avatar_original && (
-                  <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => setRecortar(perfil.avatar_original)}>
-                    <Icone nome="recortar" tamanho={16} /> {tr("Ajustar recorte")}
+                <div className="perfil-edicao__linha">
+                  <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => void escolherFoto()} disabled={ocupado}>
+                    <Icone nome="imagem" tamanho={16} /> {perfil.avatar ? tr("Trocar foto") : tr("Escolher foto")}
                   </button>
-                )}
+                  {perfil.avatar_original && (
+                    <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => setRecortar(perfil.avatar_original)}>
+                      <Icone nome="recortar" tamanho={16} /> {tr("Ajustar")}
+                    </button>
+                  )}
+                </div>
                 <span className="texto-suave texto-mini">{tr("Imagem ou GIF, até 10 MB. Dá para mover, dar zoom e girar.")}</span>
               </div>
               <div className="campo perfil-edicao__nome">
@@ -149,6 +152,7 @@ export function PerfilAparencia({ aberto, aoFechar }: { aberto: boolean; aoFecha
           <div role="tabpanel">
             <p className="texto-suave texto-pequeno">{tr("Cores, fundo e idioma valem para todos os perfis deste PC.")}</p>
             <EditorAparencia id="sistema" valor={rascunho.sistema} aoMudar={mudarSistema} />
+            <PastaDasCenas />
           </div>
         )}
 

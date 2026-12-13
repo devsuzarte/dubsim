@@ -64,3 +64,10 @@ O sistema SHALL permitir criar uma cena dublável a partir de um MP4 escolhido p
 #### Scenario: Sem falas marcadas
 - **WHEN** o jogador tenta ir ao Estúdio com um projeto importado sem falas
 - **THEN** o sistema não abre a gravação e informa que é preciso marcar ao menos uma fala
+
+### Requirement: RF-DUB-14 Ouvir o original ou o instrumental
+O Estúdio SHALL oferecer a escolha "Original" (a voz original toca, para cantar junto) ou "Instrumental" (só as camadas A1, A2…, sem a voz original) para o "Ouvir trecho" e para a gravação. A escolha fica guardada neste PC; sem instrumental na cena, "Instrumental" MUST ficar desabilitado.
+
+#### Scenario: Gravar ouvindo só o instrumental
+- **WHEN** o jogador escolhe "Instrumental" e grava a fala
+- **THEN** o take é gravado tocando só o instrumental, sem a voz original

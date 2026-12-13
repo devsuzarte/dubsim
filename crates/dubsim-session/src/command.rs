@@ -88,6 +88,20 @@ pub enum Command {
         characters: u32,
         lines: u32,
     },
+    /// O host informa se o participante está conectado. Quem cai continua na sala (com
+    /// os personagens e as gravações) e volta de onde parou ao reconectar.
+    SetPresence {
+        participant: ParticipantId,
+        online: bool,
+    },
+    /// O host confirma que o participante já tem a dublagem final (pacote recebido).
+    MarkFinalReady { participant: ParticipantId },
+    /// Sala de espera: o remetente está pronto para assistir à dublagem final.
+    ReadyToWatch,
+    /// Quanto da dublagem final já chegou neste PC (0 a 100), na sala de espera.
+    FinalProgress { progress: u8 },
+    /// O remetente define a própria foto (imagem pequena em data URL) ou a remove.
+    SetAvatar { avatar: Option<String> },
     /// O host encerra a sessão (de qualquer estado, exceto encerrada).
     Close,
 }
@@ -118,6 +132,11 @@ impl Command {
             Command::ChangeScene { .. } => "change_scene",
             Command::NewRound => "new_round",
             Command::SuggestScene { .. } => "suggest_scene",
+            Command::SetPresence { .. } => "set_presence",
+            Command::MarkFinalReady { .. } => "mark_final_ready",
+            Command::ReadyToWatch => "ready_to_watch",
+            Command::FinalProgress { .. } => "final_progress",
+            Command::SetAvatar { .. } => "set_avatar",
             Command::Close => "close",
         }
     }
@@ -147,6 +166,11 @@ impl Command {
             Command::ChangeScene { .. } => "trocar a cena",
             Command::NewRound => "abrir a próxima rodada",
             Command::SuggestScene { .. } => "indicar uma cena",
+            Command::SetPresence { .. } => "informar quem está conectado",
+            Command::MarkFinalReady { .. } => "confirmar a dublagem final",
+            Command::ReadyToWatch => "ficar pronto para assistir",
+            Command::FinalProgress { .. } => "informar o download do vídeo final",
+            Command::SetAvatar { .. } => "trocar a foto",
             Command::Close => "encerrar a sessão",
         }
     }
@@ -166,6 +190,8 @@ impl Command {
                 | Command::ConcludeReview
                 | Command::ChangeScene { .. }
                 | Command::NewRound
+                | Command::SetPresence { .. }
+                | Command::MarkFinalReady { .. }
                 | Command::Close
         )
     }
@@ -175,7 +201,12 @@ impl Command {
     pub fn is_allowed_in(&self, state: SessionState) -> bool {
         use SessionState as S;
         match self {
-            Command::Join { .. } => matches!(state, S::Lobby | S::CharacterSelection),
+            // quem chega com a dublagem em andamento entra sem personagem (assiste)
+            Command::Join { .. } => !matches!(state, S::Consolidation | S::Closed),
+            Command::SetPresence { .. } | Command::SetAvatar { .. } => state != S::Closed,
+            Command::MarkFinalReady { .. }
+            | Command::ReadyToWatch
+            | Command::FinalProgress { .. } => state == S::Review,
             Command::Watch { .. } | Command::Leave | Command::Kick { .. } | Command::Close => {
                 state != S::Closed
             }

@@ -59,6 +59,7 @@ fn contrato_eventos_da_interface_batem_com_o_rust() {
         evento::PROJETO,
         evento::EXPORTACAO,
         evento::DISPOSITIVOS,
+        evento::AVISO,
     ];
     let mut a = eventos.clone();
     a.sort();
@@ -328,6 +329,18 @@ fn rf_edt_10_rf_dub_11_rf_prj_09_10_11_importar_gravar_pontuar_exportar() {
 
     let aberto = app.projeto_aberto().unwrap();
     assert_eq!(aberto.projeto.takes.len(), 1);
+    // o microfone só grava a janela da fala (1,0 s a 2,0 s), não o pré-roll nem o pós-roll
+    let t = &aberto.projeto.takes[0];
+    assert!(
+        (950..=1_100).contains(&t.start_ms),
+        "o take começa no início da fala, não 3 s antes (início {})",
+        t.start_ms
+    );
+    assert!(
+        t.start_ms + t.duration_ms <= 2_000,
+        "o take termina no fim da fala (fim {})",
+        t.start_ms + t.duration_ms
+    );
     assert!(Path::new(&aberto.pasta)
         .join("takes")
         .join("take-1.wav")
@@ -470,6 +483,16 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
         .unwrap()
         .id
         .to_string();
+    // os perfis são locais (os dois PCs têm "perfil-1"): na sala cada PC tem o próprio id
+    assert_ne!(id_amigo, "anfitriao");
+    assert_eq!(
+        amigo.sessoes.info_lan().unwrap().eu.as_deref(),
+        Some(id_amigo.as_str())
+    );
+    assert_eq!(
+        host.sessoes.info_lan().unwrap().eu.as_deref(),
+        Some("anfitriao")
+    );
     // RF-LAN-14: o amigo vê a sala (com o roteiro) antes de ter a cena; a cena só vem
     // quando ele pede, e até lá a gravação não começa
     assert_eq!(view.script.lines.len(), 1);
@@ -502,7 +525,8 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
         "a cena ficou na biblioteca do amigo (não precisa baixar de novo)"
     );
 
-    // RF-SES-15: um espectador entra, não precisa da cena e não segura a gravação
+    // RF-SES-15: todo mundo entra assistindo; quem não pega personagem não precisa da cena
+    // e não segura a gravação
     let (plateia, _) = app_de_teste(&dir.path().join("plateia"));
     let vp = plateia
         .sessoes
@@ -513,8 +537,9 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
             true,
         )
         .unwrap();
-    assert!(vp.spectators.iter().any(|x| x.name == "Plateia"));
-    assert!(vp.participants.iter().all(|x| x.name != "Plateia"));
+    let id_plateia = plateia.sessoes.info_lan().unwrap().eu.unwrap();
+    assert!(vp.participants.iter().any(|x| x.name == "Plateia"));
+    assert!(vp.dubbers().iter().all(|x| x.name != "Plateia"));
     assert!(plateia.sessoes.espectador());
 
     amigo
@@ -560,16 +585,37 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
         "o take do amigo chegou íntegro ao anfitrião"
     );
 
-    // Estreia: todos terminam, o anfitrião manda a cena com as gravações e toca para todos.
+    // Sala de espera: o único dublador terminou (o anfitrião não pegou personagem). O
+    // anfitrião manda a dublagem final: só as gravações para quem tem a cena, a cena
+    // inteira para quem não tem. A estreia só começa quando o anfitrião mandar.
     amigo
         .sessoes
         .comando(&amigo, &id_amigo, Command::FinishRecording)
         .unwrap();
-    host.sessoes
-        .comando(&host, "anfitriao", Command::FinishRecording)
-        .unwrap();
     assert!(
         esperar(Duration::from_secs(25), || {
+            host.sessoes.view().is_some_and(|v| {
+                v.state == SessionState::Review
+                    && v.final_ready.contains(&ParticipantId::new(&id_amigo))
+                    && v.final_ready.contains(&ParticipantId::new(&id_plateia))
+            })
+        }),
+        "a dublagem final chegou a todos"
+    );
+    assert_eq!(host.sessoes.view().unwrap().premiere_plays, 0);
+    for (app, id) in [(&amigo, id_amigo.as_str()), (&plateia, id_plateia.as_str())] {
+        app.sessoes.comando(app, id, Command::ReadyToWatch).unwrap();
+    }
+    assert!(esperar(Duration::from_secs(5), || {
+        host.sessoes
+            .view()
+            .is_some_and(|v| v.ready_to_watch.len() == 2)
+    }));
+    host.sessoes
+        .comando(&host, "anfitriao", Command::PlayPremiere)
+        .unwrap();
+    assert!(
+        esperar(Duration::from_secs(5), || {
             amigo
                 .sessoes
                 .view()
@@ -603,6 +649,10 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
         .sessoes
         .comando(&amigo, &id_amigo, Command::ReadyForResults)
         .unwrap();
+    plateia
+        .sessoes
+        .comando(&plateia, &id_plateia, Command::ReadyForResults)
+        .unwrap();
     assert!(
         esperar(Duration::from_secs(5), || {
             amigo
@@ -627,6 +677,126 @@ fn rf_lan_rf_ses_08_sala_na_rede_entrega_cena_e_take_ao_anfitriao() {
         plateia.perfil_atual().unwrap().historico.is_empty(),
         "assistir não entra no histórico do espectador"
     );
+}
+
+#[test]
+fn rf_lan_quem_cai_na_gravacao_volta_de_onde_parou() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mp4) = mp4_de_teste(dir.path(), 3) else {
+        return;
+    };
+    let (host, _) = app_de_teste(&dir.path().join("host"));
+    preparar_cena(&host, &mp4);
+    host.sessoes
+        .iniciar(
+            &host,
+            crate::sessao::Modo::LanHost,
+            &[crate::dto::JogadorLocal {
+                id: "anfitriao".into(),
+                nome: "Anfitrião".into(),
+            }],
+        )
+        .unwrap();
+    let alvo = format!("127.0.0.1:{}", host.sessoes.info_lan().unwrap().porta);
+    let pasta_amigo = dir.path().join("amigo");
+    let (amigo, _) = app_de_teste(&pasta_amigo);
+    amigo
+        .sessoes
+        .entrar_lan(&amigo, &alvo, "Amigo", false)
+        .unwrap();
+    let id = amigo.sessoes.info_lan().unwrap().eu.unwrap();
+    let pid = ParticipantId::new(&id);
+    amigo.sessoes.baixar_cena().unwrap();
+    assert!(esperar(Duration::from_secs(10), || host
+        .sessoes
+        .view()
+        .is_some_and(|v| v
+            .scene_status
+            .get(&pid)
+            .is_some_and(|s| s.ready))));
+    amigo
+        .sessoes
+        .comando(
+            &amigo,
+            &id,
+            Command::ClaimCharacter {
+                character: CharacterId::new("capita"),
+            },
+        )
+        .unwrap();
+    assert!(esperar(Duration::from_secs(5), || host
+        .sessoes
+        .view()
+        .is_some_and(|v| !v.assignments.is_empty())));
+    host.sessoes
+        .comando(&host, "anfitriao", Command::StartRecording)
+        .unwrap();
+    assert!(esperar(Duration::from_secs(5), || amigo
+        .sessoes
+        .view()
+        .is_some_and(|v| v.state == SessionState::Recording)));
+
+    // o app do amigo fecha de repente: ele continua na sala, marcado como fora do ar
+    amigo.sessoes.derrubar();
+    drop(amigo);
+    assert!(
+        esperar(Duration::from_secs(15), || host
+            .sessoes
+            .view()
+            .is_some_and(|v| v.offline.contains(&pid))),
+        "o anfitrião vê que o amigo caiu"
+    );
+    let v = host.sessoes.view().unwrap();
+    assert_eq!(v.assignments.get(&CharacterId::new("capita")), Some(&pid));
+    assert_eq!(v.state, SessionState::Recording);
+
+    // abre o app de novo: ele lembra da sala em andamento e oferece a volta
+    let (amigo, _) = app_de_teste(&pasta_amigo);
+    let recente = amigo
+        .sala_recente()
+        .expect("a sala em andamento ficou guardada");
+    assert_eq!(recente.alvo, alvo);
+    let v = amigo
+        .sessoes
+        .entrar_lan(&amigo, &recente.alvo, &recente.nome, false)
+        .unwrap();
+    assert_eq!(
+        amigo.sessoes.info_lan().unwrap().eu.as_deref(),
+        Some(id.as_str())
+    );
+    assert_eq!(v.state, SessionState::Recording);
+    assert_eq!(v.assignments.get(&CharacterId::new("capita")), Some(&pid));
+    assert!(esperar(Duration::from_secs(10), || host
+        .sessoes
+        .view()
+        .is_some_and(|v| !v.offline.contains(&pid))));
+    assert!(
+        esperar(Duration::from_secs(5), || amigo.projeto_aberto().is_ok()),
+        "a cena abriu de novo para continuar gravando"
+    );
+    // só o anfitrião encerra do jeito que ficou
+    host.sessoes
+        .comando(&host, "anfitriao", Command::EndRecording)
+        .unwrap();
+    assert!(esperar(Duration::from_secs(5), || amigo
+        .sessoes
+        .view()
+        .is_some_and(|v| v.state == SessionState::Review)));
+    // saiu de propósito: não oferece mais a volta
+    amigo.esquecer_sala_recente();
+    assert!(amigo.sala_recente().is_none());
+
+    // sai da sala e entra de novo com o mesmo código: recebe a sala inteira outra vez
+    amigo.sessoes.sair();
+    assert!(esperar(Duration::from_secs(5), || host
+        .sessoes
+        .view()
+        .is_some_and(|v| !v.participants.iter().any(|x| x.id == pid))));
+    let v = amigo
+        .sessoes
+        .entrar_lan(&amigo, &alvo, "Amigo", false)
+        .expect("entrar de novo depois de sair");
+    assert!(v.participants.iter().any(|x| x.id == pid));
 }
 
 /// Os campos do `SessionView` serializado batem com o espelho em `src/tipos/sessao.ts`.
@@ -656,4 +826,61 @@ fn contrato_session_view_campos_do_espelho_ts() {
         .collect();
     campos.sort();
     assert_eq!(campos, rust);
+}
+
+/// RF-PRJ-15: a pasta das cenas troca para outro lugar; as cenas antigas continuam na
+/// biblioteca, a configuração sobrevive ao reinício e "padrão" volta a Documentos\DUBSIM.
+#[test]
+fn rf_prj_15_pasta_das_cenas_troca_e_mantem_as_antigas() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mp4) = mp4_de_teste(dir.path(), 1) else {
+        return;
+    };
+    let (app, _) = app_de_teste(dir.path());
+    let antiga = app.importar_mp4(&mp4).unwrap();
+    let padrao = app.pasta_das_cenas();
+    assert_eq!(padrao.atual, padrao.padrao);
+
+    let outro_disco = dir.path().join("outro-disco").join("Dublagens");
+    let cfg = app.definir_pasta_das_cenas(Some(&outro_disco)).unwrap();
+    assert!(outro_disco.is_dir(), "a pasta é criada se faltar");
+    let nova = app.importar_mp4(&mp4).unwrap();
+    assert!(
+        Path::new(&nova.pasta).starts_with(std::fs::canonicalize(&outro_disco).unwrap()),
+        "a cena nova vai para a pasta escolhida: {}",
+        nova.pasta
+    );
+    assert_ne!(cfg.atual, cfg.padrao);
+    let pastas: Vec<String> = app.biblioteca().into_iter().map(|c| c.pasta).collect();
+    assert_eq!(pastas.len(), 2, "as duas cenas aparecem: {pastas:?}");
+    assert!(pastas.contains(&antiga.pasta));
+    // remover funciona nas duas pastas
+    app.remover_da_biblioteca(Path::new(&antiga.pasta)).unwrap();
+    assert_eq!(app.biblioteca().len(), 1);
+
+    // reiniciar o app lembra a pasta escolhida
+    let (app2, _) = app_de_teste(dir.path());
+    assert_eq!(app2.pasta_das_cenas().atual, cfg.atual);
+    assert_eq!(app2.biblioteca().len(), 1);
+
+    // voltar ao padrão: a cena do outro disco continua na biblioteca
+    let volta = app2.definir_pasta_das_cenas(None).unwrap();
+    assert_eq!(volta.atual, volta.padrao);
+    assert_eq!(volta.anteriores, vec![cfg.atual.clone()]);
+    assert_eq!(app2.biblioteca().len(), 1);
+}
+
+#[test]
+fn rf_prj_15_pasta_relativa_ou_sem_escrita_e_recusada() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _) = app_de_teste(dir.path());
+    assert!(app
+        .definir_pasta_das_cenas(Some(Path::new("relativa/cenas")))
+        .is_err());
+    // um arquivo no lugar da pasta não serve
+    let arquivo = dir.path().join("arquivo.txt");
+    std::fs::write(&arquivo, b"x").unwrap();
+    assert!(app.definir_pasta_das_cenas(Some(&arquivo)).is_err());
+    let cfg = app.pasta_das_cenas();
+    assert_eq!(cfg.atual, cfg.padrao, "nada mudou");
 }

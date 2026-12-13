@@ -5,13 +5,15 @@
 //   (`aoAcao`: o Editor decide — selecionar, cortar, excluir, volume, efeito, editar);
 // - ferramenta Fala: um clique no início, outro no fim (A0 ou F), alças para ajustar e
 //   Enter para confirmar (o Editor abre "Nova fala");
-// - com Selecionar, clipes e falas se movem arrastando e aparam pelas bordas.
+// - com Selecionar, clipes e falas se movem arrastando e aparam pelas bordas;
+// - cada faixa (A0, F1, F2…, A1…) pode ficar mais alta ou mais baixa arrastando a borda de
+//   baixo do seu nome (13/12/2026); duplo clique volta ao padrão.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as PE } from "react";
 import { Draggable, InertiaPlugin, gsap, movimentoReduzido } from "../../animacao/gsap";
 import { useNucleo } from "../../estado/contexto";
 import { useQuadroDoRelogio } from "../../estado/relogio";
 import { FormaDeOnda } from "../../componentes/FormaDeOnda";
-import type { Camada, Clipe, Edicao, Fala, Personagem, Projeto, ProjetoAberto } from "../../tipos/projeto";
+import type { CadeiaEfeitos, Camada, Clipe, Edicao, Fala, Personagem, Projeto, ProjetoAberto } from "../../tipos/projeto";
 import { COR, corDaCamada, corDoPersonagem } from "../../util/cores";
 import { mmss, passoDaRegua } from "../../util/formato";
 import type { Alvo, Ferramenta, Intervalo, Selecao } from "./tipos";
@@ -37,6 +39,72 @@ interface Props {
 }
 
 const MIN_CLIPE_MS = 50;
+/** alturas de faixa, em px (padrão é o --lt-linha do CSS, 44 px) */
+const ALTURA_MIN = 32;
+const ALTURA_MAX = 240;
+const CHAVE_ALTURAS = "dubsim.editor.alturas-faixas";
+
+type Alturas = Record<string, number>;
+
+function lerAlturas(): Alturas {
+  try {
+    const v = JSON.parse(localStorage.getItem(CHAVE_ALTURAS) ?? "{}");
+    return v && typeof v === "object" ? (v as Alturas) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Estilo que troca a altura de uma faixa (cabeça e trilha usam --lt-linha). */
+function estiloAltura(alturas: Alturas, chave: string): React.CSSProperties | undefined {
+  const h = alturas[chave];
+  return h ? ({ ["--lt-linha" as string]: `${h}px` } as React.CSSProperties) : undefined;
+}
+
+/** Alça na borda de baixo da cabeça da faixa: arrastar muda a altura; setas também. */
+function AlcaAltura({
+  chave,
+  nome,
+  alturas,
+  aoMudar,
+}: {
+  chave: string;
+  nome: string;
+  alturas: Alturas;
+  aoMudar: (chave: string, h: number | null) => void;
+}) {
+  const inicio = useRef<{ y: number; h: number } | null>(null);
+  const limitar = (h: number) => Math.round(Math.max(ALTURA_MIN, Math.min(ALTURA_MAX, h)));
+  const atual = (el: HTMLElement) => alturas[chave] ?? el.parentElement?.getBoundingClientRect().height ?? 44;
+  return (
+    <div
+      className="lt__alca-altura"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label={tr("Altura da faixa {nome} (arraste ou use as setas)", { nome })}
+      title={tr("Arraste para aumentar ou diminuir a faixa (duplo clique volta ao padrão)")}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        inicio.current = { y: e.clientY, h: atual(e.currentTarget) };
+      }}
+      onPointerMove={(e) => {
+        const a = inicio.current;
+        if (a) aoMudar(chave, limitar(a.h + (e.clientY - a.y)));
+      }}
+      onPointerUp={() => (inicio.current = null)}
+      onPointerCancel={() => (inicio.current = null)}
+      onDoubleClick={() => aoMudar(chave, null)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowDown") aoMudar(chave, limitar(atual(e.currentTarget) + 8));
+        else if (e.key === "ArrowUp") aoMudar(chave, limitar(atual(e.currentTarget) - 8));
+        else return;
+        e.preventDefault();
+      }}
+    />
+  );
+}
 const MIN_FALA_MS = 100;
 
 /** Ms a partir de uma posição X da tela, dentro da área das trilhas. */
@@ -67,6 +135,11 @@ export function idCurtoDaCamada(projeto: Projeto, camadaId: string): string {
 }
 
 /** F1, F2… na ordem dos personagens. */
+/** Há algum efeito ligado na cadeia? */
+function temEfeitos(c: CadeiaEfeitos | undefined): boolean {
+  return !!c && c.efeitos.some((e) => !e.bypass);
+}
+
 export function idDoPersonagem(projeto: Projeto, personagemId: string): string {
   return `F${projeto.characters.findIndex((c) => c.id === personagemId) + 1}`;
 }
@@ -102,6 +175,20 @@ export function LinhaDoTempo(props: Props) {
   const a0 = p.layers.filter(ehA0);
   const outras = p.layers.filter((l) => !ehA0(l));
   const falaSelecionada = selecao?.tipo === "fala" ? p.lines.find((l) => l.id === selecao.fala) : undefined;
+  const [alturas, setAlturas] = useState<Alturas>(lerAlturas);
+  const mudarAltura = (chave: string, h: number | null) =>
+    setAlturas((v) => {
+      const n = { ...v };
+      if (h === null) delete n[chave];
+      else n[chave] = h;
+      try {
+        localStorage.setItem(CHAVE_ALTURAS, JSON.stringify(n));
+      } catch {
+        // sem armazenamento: a altura vale só nesta sessão
+      }
+      return n;
+    });
+  const alt = { alturas, aoMudarAltura: mudarAltura };
 
   return (
     <section className={`lt lt--${props.ferramenta}`} aria-label={tr("Linha do tempo")}>
@@ -112,13 +199,13 @@ export function LinhaDoTempo(props: Props) {
           <span className="lt__nome">{tr("Vídeo principal")}</span>
         </div>
         {a0.map((c) => (
-          <CabecaCamada key={c.id} projeto={p} camada={c} selecionada={selecao?.tipo === "camada" && selecao.camada === c.id} {...props} />
+          <CabecaCamada key={c.id} projeto={p} camada={c} selecionada={selecao?.tipo === "camada" && selecao.camada === c.id} {...props} {...alt} />
         ))}
         {p.characters.map((c) => (
-          <CabecaPersonagem key={c.id} projeto={p} personagem={c} {...props} />
+          <CabecaPersonagem key={c.id} projeto={p} personagem={c} {...props} {...alt} />
         ))}
         {outras.map((c) => (
-          <CabecaCamada key={c.id} projeto={p} camada={c} selecionada={selecao?.tipo === "camada" && selecao.camada === c.id} {...props} />
+          <CabecaCamada key={c.id} projeto={p} camada={c} selecionada={selecao?.tipo === "camada" && selecao.camada === c.id} {...props} {...alt} />
         ))}
       </div>
 
@@ -143,13 +230,13 @@ export function LinhaDoTempo(props: Props) {
           </div>
 
           {a0.map((c) => (
-            <TrilhaCamada key={c.id} camada={c} area={areaRef} {...props} />
+            <TrilhaCamada key={c.id} camada={c} area={areaRef} {...props} alturas={alturas} />
           ))}
           {p.characters.map((c) => (
-            <TrilhaPersonagem key={c.id} personagem={c} area={areaRef} {...props} />
+            <TrilhaPersonagem key={c.id} personagem={c} area={areaRef} {...props} alturas={alturas} />
           ))}
           {outras.map((c) => (
-            <TrilhaCamada key={c.id} camada={c} area={areaRef} {...props} />
+            <TrilhaCamada key={c.id} camada={c} area={areaRef} {...props} alturas={alturas} />
           ))}
 
           {intervalo && <Intervalo intervalo={intervalo} dur={dur} area={areaRef} aoIntervalo={props.aoIntervalo} />}
@@ -173,10 +260,12 @@ function CabecaCamada({
   selecionada,
   aoEditar,
   aoAcao,
-}: Props & { projeto: Projeto; camada: Camada; selecionada: boolean }) {
+  alturas,
+  aoMudarAltura,
+}: Props & AltProps & { projeto: Projeto; camada: Camada; selecionada: boolean }) {
   const id = idCurtoDaCamada(projeto, camada.id);
   return (
-    <div className={`lt__cabeca${selecionada ? " lt__cabeca--selecionada" : ""}`}>
+    <div className={`lt__cabeca${selecionada ? " lt__cabeca--selecionada" : ""}`} style={estiloAltura(alturas, `camada:${camada.id}`)}>
       <button
         type="button"
         className="lt__nome-botao"
@@ -204,26 +293,35 @@ function CabecaCamada({
         onClick={() => void aoEditar({ type: "set_layer_solo", layer: camada.id, solo: !camada.solo })}
       >
         {tr("S")}</button>
+      <AlcaAltura chave={`camada:${camada.id}`} nome={id} alturas={alturas} aoMudar={aoMudarAltura} />
     </div>
   );
 }
 
-function CabecaPersonagem({ projeto, personagem, aoAcao }: Props & { projeto: Projeto; personagem: Personagem }) {
+interface AltProps {
+  alturas: Alturas;
+  aoMudarAltura: (chave: string, h: number | null) => void;
+}
+
+function CabecaPersonagem({ projeto, personagem, aoAcao, alturas, aoMudarAltura }: Props & AltProps & { projeto: Projeto; personagem: Personagem }) {
   const id = idDoPersonagem(projeto, personagem.id);
   const falas = projeto.lines.filter((l) => l.character === personagem.id).length;
+  const fx = temEfeitos(projeto.character_effects?.[personagem.id]);
   return (
-    <div className="lt__cabeca lt__cabeca--fala">
+    <div className="lt__cabeca lt__cabeca--fala" style={estiloAltura(alturas, `fala:${personagem.id}`)}>
       <button
         type="button"
         className="lt__nome-botao"
         onClick={() => aoAcao({ tipo: "personagem", personagem: personagem.id }, 0)}
         aria-label={tr("Falas {id}, {nome}", { id, nome: personagem.name })}
-        title={`${personagem.name}: ${trn(falas, "1 fala", "{n} falas")}`}
+        title={`${personagem.name}: ${trn(falas, "1 fala", "{n} falas")}${fx ? ` · ${tr("com efeitos")}` : ""}`}
       >
         <span className="lt__id">{id}</span>
         <span className="lt__cor" style={{ background: corDoPersonagem(projeto, personagem.id) }} aria-hidden="true" />
         <span className="lt__nome">{personagem.name}</span>
+        {fx && <span className="lt__fx" aria-label={tr("com efeitos")}>FX</span>}
       </button>
+      <AlcaAltura chave={`fala:${personagem.id}`} nome={id} alturas={alturas} aoMudar={aoMudarAltura} />
     </div>
   );
 }
@@ -379,12 +477,12 @@ function useCliqueNaFaixa(props: Props, area: React.RefObject<HTMLDivElement | n
   };
 }
 
-function TrilhaCamada(props: Props & { camada: Camada; area: React.RefObject<HTMLDivElement | null> }) {
-  const { camada, area } = props;
+function TrilhaCamada(props: Props & { camada: Camada; area: React.RefObject<HTMLDivElement | null>; alturas: Alturas }) {
+  const { camada, area, alturas } = props;
   // a ferramenta Fala só marca sobre o A0 (onde está a voz original) e nas faixas F
   const clique = useCliqueNaFaixa(props, area, ehA0(camada) ? { camada: camada.id } : {});
   return (
-    <div className={`lt__trilha${ehA0(camada) ? " lt__trilha--a0" : ""}`} data-camada={camada.id} {...clique}>
+    <div className={`lt__trilha${ehA0(camada) ? " lt__trilha--a0" : ""}`} data-camada={camada.id} style={estiloAltura(alturas, `camada:${camada.id}`)} {...clique}>
       {camada.clips.map((k) => (
         <ClipeVisual key={k.id} clipe={k} {...props} />
       ))}
@@ -392,12 +490,12 @@ function TrilhaCamada(props: Props & { camada: Camada; area: React.RefObject<HTM
   );
 }
 
-function TrilhaPersonagem(props: Props & { personagem: Personagem; area: React.RefObject<HTMLDivElement | null> }) {
-  const { personagem, area, aberto } = props;
+function TrilhaPersonagem(props: Props & { personagem: Personagem; area: React.RefObject<HTMLDivElement | null>; alturas: Alturas }) {
+  const { personagem, area, aberto, alturas } = props;
   const clique = useCliqueNaFaixa(props, area, { personagem: personagem.id });
   const falas = aberto.projeto.lines.filter((l) => l.character === personagem.id);
   return (
-    <div className="lt__trilha lt__trilha--fala" data-personagem={personagem.id} {...clique}>
+    <div className="lt__trilha lt__trilha--fala" data-personagem={personagem.id} style={estiloAltura(alturas, `fala:${personagem.id}`)} {...clique}>
       {falas.map((f) => (
         <MarcadorFala key={f.id} fala={f} {...props} />
       ))}
@@ -476,32 +574,76 @@ function Intervalo({
   );
 }
 
-/** Proxy de arraste para as bordas (a borda não se move; o item muda de tamanho). */
+/**
+ * Arraste das bordas (aparar/esticar): o deslocamento é o do ponteiro, medido em
+ * clientX, a mesma régua de `getBoundingClientRect` usada para converter em ms. Com o
+ * proxy do Draggable a prévia andava mais que o mouse e só acertava ao soltar (bug de
+ * 02/12/2026); com eventos de ponteiro a borda acompanha o mouse durante o arraste.
+ */
 function bordaArrastavel(
   alca: HTMLElement,
   areaEl: HTMLElement,
   aoMover: (dx: number, largura: number) => void,
   aoSoltar: (dx: number, largura: number) => void,
 ) {
-  const proxy = document.createElement("div");
+  let inicioX: number | null = null;
+  let ponteiro = -1;
   let largura = 1;
-  const [d] = Draggable.create(proxy, {
-    trigger: alca,
-    type: "x",
-    zIndexBoost: false,
-    onPress() {
-      largura = areaEl.getBoundingClientRect().width || 1;
-      gsap.set(proxy, { x: 0 });
-      this.update();
+  let quadro = 0;
+  let ultimoDx = 0;
+  let arrastou = false;
+  const press = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    inicioX = e.clientX;
+    ponteiro = e.pointerId;
+    ultimoDx = 0;
+    arrastou = false;
+    largura = areaEl.getBoundingClientRect().width || 1;
+    alca.setPointerCapture?.(e.pointerId);
+  };
+  const mover = (e: PointerEvent) => {
+    if (inicioX === null || e.pointerId !== ponteiro) return;
+    ultimoDx = e.clientX - inicioX;
+    if (Math.abs(ultimoDx) >= 1) arrastou = true;
+    // um desenho por quadro de tela, sempre com a posição mais recente do mouse
+    if (!quadro) {
+      quadro = requestAnimationFrame(() => {
+        quadro = 0;
+        if (inicioX !== null) aoMover(ultimoDx, largura);
+      });
+    }
+  };
+  const soltar = (e: PointerEvent) => {
+    if (inicioX === null || e.pointerId !== ponteiro) return;
+    const dx = e.type === "pointercancel" ? 0 : e.clientX - inicioX;
+    inicioX = null;
+    if (quadro) cancelAnimationFrame(quadro);
+    quadro = 0;
+    alca.releasePointerCapture?.(e.pointerId);
+    aoSoltar(dx, largura);
+  };
+  // o clique que fecha um arraste não vira ação da ferramenta no clipe
+  const clique = (e: MouseEvent) => {
+    if (arrastou) e.stopPropagation();
+    arrastou = false;
+  };
+  alca.addEventListener("pointerdown", press);
+  alca.addEventListener("pointermove", mover);
+  alca.addEventListener("pointerup", soltar);
+  alca.addEventListener("pointercancel", soltar);
+  alca.addEventListener("click", clique);
+  return {
+    kill() {
+      if (quadro) cancelAnimationFrame(quadro);
+      alca.removeEventListener("pointerdown", press);
+      alca.removeEventListener("pointermove", mover);
+      alca.removeEventListener("pointerup", soltar);
+      alca.removeEventListener("pointercancel", soltar);
+      alca.removeEventListener("click", clique);
     },
-    onDrag() {
-      aoMover(this.x, largura);
-    },
-    onRelease() {
-      aoSoltar(this.x, largura);
-    },
-  });
-  return d;
+  };
 }
 
 function MarcadorFala(props: Props & { fala: Fala; area: React.RefObject<HTMLDivElement | null> }) {
@@ -580,7 +722,11 @@ function MarcadorFala(props: Props & { fala: Fala; area: React.RefObject<HTMLDiv
       bordaArrastavel(
         alca,
         areaEl,
-        (dx, l) => setPrevia(calc(lado, dx, l)),
+        (dx, l) => {
+          // a borda estica o item; ele mesmo não anda junto com o mouse
+          if (ref.current) gsap.set(ref.current, { x: 0 });
+          setPrevia(calc(lado, dx, l));
+        },
         async (dx, l) => {
           if (Math.abs(dx) >= 1) {
             const v = calc(lado, dx, l);
@@ -636,6 +782,7 @@ function MarcadorFala(props: Props & { fala: Fala; area: React.RefObject<HTMLDiv
         />
       )}
       <span className="clipe__rotulo">
+        {temEfeitos(p.line_effects?.[fala.id]) && <span className="lt__fx lt__fx--fala" aria-label={tr("com efeitos")}>FX</span>}
         {tr("Fala")}{" "}{n}
         {fala.text ? ` · ${fala.text}` : ""}
       </span>
@@ -748,7 +895,11 @@ function ClipeVisual(props: Props & { camada: Camada; clipe: Clipe; area: React.
       bordaArrastavel(
         alca,
         areaEl,
-        (dx, l) => setPrevia(calcular(lado, dx, l)),
+        (dx, l) => {
+          // a borda estica o clipe; ele mesmo não anda junto com o mouse
+          if (ref.current) gsap.set(ref.current, { x: 0, y: 0 });
+          setPrevia(calcular(lado, dx, l));
+        },
         async (dx, l) => {
           if (Math.abs(dx) >= 1) {
             const { clipe: k, camada: c } = atual.current;

@@ -5,7 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { SessionView } from "../tipos/sessao";
-import type { Edicao, ProjetoAberto, ProjetoResumo } from "../tipos/projeto";
+import type { Edicao, PastaDasCenas, ProjetoAberto, ProjetoResumo } from "../tipos/projeto";
 import type {
   Dispositivos,
   EstadoGravacao,
@@ -68,12 +68,18 @@ export interface Nucleo {
   pausar(): Promise<void>;
   posicionar(ms: number): Promise<void>;
   ouvirOriginal(fala: string): Promise<void>;
+  /** ensaio só com o instrumental (A1, A2…), sem a voz original */
+  ouvirInstrumental(fala: string): Promise<void>;
   ouvirTake(take: string): Promise<void>;
 
   // Dispositivos
   listarDispositivos(): Promise<Dispositivos>;
   escolherEntrada(participante: string, entradaId: string): Promise<void>;
+  /** abre o microfone do jogador sem trocar o que já está em uso; devolve o id em uso */
+  abrirEntrada(participante: string): Promise<string | null>;
   escolherSaida(saidaId: string): Promise<void>;
+  /** volume de escuta (0 a 2; 1 = normal): só o que sai no fone, não muda takes nem exportação */
+  volumeSaida(volume: number): Promise<void>;
 
   // Sessão (single player, mesmo PC e LAN passam pelo núcleo de sessão)
   iniciarSessao(modo: ModoSessao, jogadores: JogadorLocal[]): Promise<SessionView>;
@@ -130,6 +136,12 @@ export interface Nucleo {
   escolherArquivoAudio(): Promise<string | null>;
   escolherImagem(): Promise<string | null>;
   escolherPastaProjeto(): Promise<string | null>;
+  /** escolhe a pasta (qualquer disco) onde as cenas e gravações serão guardadas */
+  escolherPastaDasCenas(): Promise<string | null>;
+  /** pasta onde as próximas cenas e gravações são guardadas */
+  pastaDasCenas(): Promise<PastaDasCenas>;
+  /** troca a pasta das cenas; null volta à padrão (Documentos\DUBSIM) */
+  definirPastaDasCenas(pasta: string | null): Promise<PastaDasCenas>;
   escolherDestino(nomeSugerido: string, extensao: "mp4" | "wav" | "dub"): Promise<string | null>;
 
   // Eventos
@@ -140,6 +152,36 @@ export interface Nucleo {
   aoProjeto(f: (p: ProjetoAberto) => void): Promise<Cancelar>;
   aoExportacao(f: (p: ProgressoExportacao) => void): Promise<Cancelar>;
   aoDispositivos(f: (d: Dispositivos) => void): Promise<Cancelar>;
+  /** aviso do núcleo para mostrar como toast (ex.: a cena não pôde ser guardada) */
+  aoAviso(f: (a: AvisoNucleo) => void): Promise<Cancelar>;
+
+  // Sala em andamento (para voltar depois de fechar o app ou cair)
+  salaRecente(): Promise<SalaRecente | null>;
+  esquecerSalaRecente(): Promise<void>;
+  /** fecha o app */
+  sairDoApp(): Promise<void>;
+  /** janela sem a barra do sistema: minimizar e maximizar/restaurar pelo próprio app */
+  minimizarJanela(): Promise<void>;
+  alternarMaximizarJanela(): Promise<void>;
+  janelaMaximizada(): Promise<boolean>;
+  /** avisa quando a janela muda de tamanho (maximizada ou não) */
+  aoRedimensionarJanela(f: () => void): Promise<Cancelar>;
+}
+
+/** Aviso do núcleo (evento `aviso`). */
+export interface AvisoNucleo {
+  titulo: string;
+  mensagem: string;
+  /** "cena": erro ao baixar a cena da sala (a sala mostra num popup) */
+  contexto?: string | null;
+}
+
+/** Sala da rede em que este PC estava (`SalaRecente` no Rust). */
+export interface SalaRecente {
+  alvo: string;
+  codigo: string;
+  nome: string;
+  quando_ms: number;
 }
 
 /** Nomes dos comandos Tauri. */
@@ -158,6 +200,9 @@ export const COMANDOS = {
   firewallLiberado: "lan_firewall_estado",
   baixarCena: "sala_baixar_cena",
   sairSala: "sessao_sair",
+  salaRecente: "sala_recente",
+  esquecerSalaRecente: "sala_recente_esquecer",
+  abrirEntrada: "dispositivo_abrir_entrada",
   indicarCena: "sala_indicar_cena",
   trocarCena: "sala_trocar_cena",
   usarIndicada: "sala_usar_indicada",
@@ -170,10 +215,14 @@ export const COMANDOS = {
   pausar: "reproducao_pausar",
   posicionar: "reproducao_posicionar",
   ouvirOriginal: "estudio_ouvir_original",
+  ouvirInstrumental: "estudio_ouvir_instrumental",
+  pastaDasCenas: "config_pasta_das_cenas",
+  definirPastaDasCenas: "config_definir_pasta_das_cenas",
   ouvirTake: "estudio_ouvir_take",
   listarDispositivos: "dispositivos_listar",
   escolherEntrada: "dispositivo_escolher_entrada",
   escolherSaida: "dispositivo_escolher_saida",
+  volumeSaida: "dispositivo_volume_saida",
   iniciarSessao: "sessao_iniciar",
   entrarSalaLan: "sessao_lan_entrar",
   infoSalaLan: "sessao_lan_info",
@@ -205,6 +254,7 @@ export const EVENTOS = {
   projeto: "projeto_atualizado",
   exportacao: "exportacao_progresso",
   dispositivos: "dispositivos_mudaram",
+  aviso: "aviso",
 } as const;
 
 function ouvir<T>(evento: string, f: (v: T) => void): Promise<Cancelar> {
@@ -213,7 +263,7 @@ function ouvir<T>(evento: string, f: (v: T) => void): Promise<Cancelar> {
 
 /** Implementação real, via Tauri. Os argumentos vão em camelCase (o Tauri converte para snake_case). */
 export function criarNucleoTauri(
-  dialogos: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | "escolherArquivoAudio" | "escolherImagem" | "escolherPastaProjeto" | "escolherDestino">,
+  dialogos: Pick<Nucleo, "escolherArquivoMp4" | "escolherArquivoDub" | "escolherArquivoAudio" | "escolherImagem" | "escolherPastaProjeto" | "escolherPastaDasCenas" | "escolherDestino">,
   converterCaminho: (caminhoAbsoluto: string) => string,
 ): Nucleo {
   const c = COMANDOS;
@@ -232,6 +282,29 @@ export function criarNucleoTauri(
     firewallLiberado: () => invoke(c.firewallLiberado),
     baixarCena: () => invoke(c.baixarCena),
     sairSala: () => invoke(c.sairSala),
+    salaRecente: () => invoke(c.salaRecente),
+    esquecerSalaRecente: () => invoke(c.esquecerSalaRecente),
+    abrirEntrada: (participante) => invoke(c.abrirEntrada, { participante }),
+    sairDoApp: async () => {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().close();
+    },
+    minimizarJanela: async () => {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().minimize();
+    },
+    alternarMaximizarJanela: async () => {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().toggleMaximize();
+    },
+    janelaMaximizada: async () => {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      return getCurrentWindow().isMaximized();
+    },
+    aoRedimensionarJanela: async (f) => {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      return getCurrentWindow().onResized(() => f());
+    },
     indicarCena: (pasta) => invoke(c.indicarCena, { pasta }),
     trocarCena: (pasta) => invoke(c.trocarCena, { pasta }),
     usarIndicada: (cena, versao) => invoke(c.usarIndicada, { cena, versao }),
@@ -245,10 +318,14 @@ export function criarNucleoTauri(
     pausar: () => invoke(c.pausar),
     posicionar: (ms) => invoke(c.posicionar, { ms }),
     ouvirOriginal: (fala) => invoke(c.ouvirOriginal, { fala }),
+    ouvirInstrumental: (fala) => invoke(c.ouvirInstrumental, { fala }),
+    pastaDasCenas: () => invoke(c.pastaDasCenas),
+    definirPastaDasCenas: (pasta) => invoke(c.definirPastaDasCenas, { pasta }),
     ouvirTake: (take) => invoke(c.ouvirTake, { take }),
     listarDispositivos: () => invoke(c.listarDispositivos),
     escolherEntrada: (participante, entradaId) => invoke(c.escolherEntrada, { participante, entradaId }),
     escolherSaida: (saidaId) => invoke(c.escolherSaida, { saidaId }),
+    volumeSaida: (volume) => invoke(c.volumeSaida, { volume }),
     iniciarSessao: (modo, jogadores) => invoke(c.iniciarSessao, { modo, jogadores }),
     entrarSalaLan: (codigoOuEndereco, nome, espectador = false) =>
       invoke(c.entrarSalaLan, { codigoOuEndereco, nome, espectador }),
@@ -280,5 +357,6 @@ export function criarNucleoTauri(
     aoProjeto: (f) => ouvir(EVENTOS.projeto, f),
     aoExportacao: (f) => ouvir(EVENTOS.exportacao, f),
     aoDispositivos: (f) => ouvir(EVENTOS.dispositivos, f),
+    aoAviso: (f) => ouvir(EVENTOS.aviso, f),
   };
 }

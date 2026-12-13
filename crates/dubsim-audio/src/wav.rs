@@ -251,7 +251,7 @@ pub fn recover_wav(path: &Path) -> io::Result<Ms> {
     if !canonico {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "o arquivo não tem o cabeçalho WAV gravado pelo Simulador de Dublagem",
+            "o arquivo não tem o cabeçalho WAV gravado pelo DUBSIM",
         ));
     }
     let taxa = u32::from_le_bytes(h[24..28].try_into().unwrap()) as u64;

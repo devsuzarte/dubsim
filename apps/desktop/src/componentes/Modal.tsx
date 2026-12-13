@@ -15,6 +15,10 @@ interface Props {
 export function Modal({ titulo, aberto, aoFechar, children, largura = "media" }: Props) {
   const caixa = useRef<HTMLDivElement | null>(null);
   const anterior = useRef<Element | null>(null);
+  // `aoFechar` costuma ser uma função nova a cada render: guardada numa ref, o efeito de
+  // foco roda só ao abrir (senão cada tecla digitada jogava o foco para o primeiro campo)
+  const fechar = useRef(aoFechar);
+  fechar.current = aoFechar;
 
   useEffect(() => {
     if (!aberto) return;
@@ -24,7 +28,7 @@ export function Modal({ titulo, aberto, aoFechar, children, largura = "media" }:
     const aoTeclar = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        aoFechar();
+        fechar.current();
       }
     };
     window.addEventListener("keydown", aoTeclar, true);
@@ -32,7 +36,7 @@ export function Modal({ titulo, aberto, aoFechar, children, largura = "media" }:
       window.removeEventListener("keydown", aoTeclar, true);
       if (anterior.current instanceof HTMLElement) anterior.current.focus();
     };
-  }, [aberto, aoFechar]);
+  }, [aberto]);
 
   if (!aberto) return null;
   return (

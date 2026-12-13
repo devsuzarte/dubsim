@@ -1,5 +1,5 @@
 @echo off
-rem Gera o instalador do Simulador de Dublagem (NSIS) e copia para a pasta "instalador".
+rem Gera o instalador do DUBSIM (NSIS) e copia para a pasta "instalador".
 rem Uso: clique duas vezes neste arquivo (ou rode na raiz do projeto).
 chcp 65001 >nul
 setlocal

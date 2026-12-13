@@ -147,13 +147,87 @@ fn rf_dub_04_voz_guia_desligada_toca_a1_sem_a0() {
 }
 
 #[test]
-fn rf_dub_13_ouvir_minha_voz_toca_so_o_take() {
-    let p = cena_com_takes();
+fn rf_dub_13_ouvir_minha_voz_toca_o_take_com_as_camadas_de_fundo() {
+    // revisão de 02/12/2026: "Ouvir minha voz" toca A1, A2… junto, sem o A0
+    let mut p = cena_com_takes();
     let plano = p.mix_plan(MixPurpose::Take {
         take: dubsim_domain::TakeId::new("t2"),
     });
-    assert_eq!(plano.items.len(), 1, "nada de camadas nem de outros takes");
+    assert!(a0(&plano).is_none(), "o áudio original não toca");
+    assert_eq!(itens_da_fonte(&plano, "fundo").len(), 1, "A1 toca");
     assert_eq!(itens_da_fonte(&plano, "arq-t2").len(), 1);
+    assert!(
+        itens_da_fonte(&plano, "arq-t1").is_empty(),
+        "nenhum outro take"
+    );
+    p.layers[2].muted = true;
+    let plano = p.mix_plan(MixPurpose::Take {
+        take: dubsim_domain::TakeId::new("t2"),
+    });
+    assert!(
+        itens_da_fonte(&plano, "fundo").is_empty(),
+        "camada muda fica de fora, como no vídeo final"
+    );
+}
+
+#[test]
+fn efeitos_da_faixa_f_e_da_fala_valem_para_a_gravacao() {
+    let mut e = Editor::new(cena_com_takes());
+    let reverb = CadeiaConfig::tres_efeitos();
+    let mut so_um = CadeiaConfig::tres_efeitos();
+    so_um.efeitos.truncate(1);
+    let personagem = e
+        .project()
+        .lines
+        .iter()
+        .find(|l| l.id == fid("fala-2"))
+        .unwrap()
+        .character
+        .clone();
+    e.apply(Edit::SetCharacterEffects {
+        character: personagem.clone(),
+        effects: reverb.clone(),
+    })
+    .unwrap();
+    e.apply(Edit::SetLineEffects {
+        line: fid("fala-2"),
+        effects: so_um.clone(),
+    })
+    .unwrap();
+    let p = e.project().clone();
+    for finalidade in [
+        MixPurpose::Export,
+        MixPurpose::Editor,
+        MixPurpose::Take {
+            take: dubsim_domain::TakeId::new("t2"),
+        },
+    ] {
+        let plano = p.mix_plan(finalidade);
+        let t = itens_da_fonte(&plano, "arq-t2");
+        assert_eq!(
+            t[0].effects,
+            vec![so_um.clone(), reverb.clone()],
+            "fala, depois personagem"
+        );
+    }
+    let plano = p.mix_plan(MixPurpose::Export);
+    assert!(
+        itens_da_fonte(&plano, "arq-t1")[0].effects.is_empty(),
+        "só a faixa F escolhida"
+    );
+
+    // cadeia vazia remove; excluir a fala leva os efeitos dela
+    e.apply(Edit::SetCharacterEffects {
+        character: personagem,
+        effects: CadeiaConfig::default(),
+    })
+    .unwrap();
+    assert!(e.project().character_effects.is_empty());
+    e.apply(Edit::DeleteLine {
+        line: fid("fala-2"),
+    })
+    .unwrap();
+    assert!(e.project().line_effects.is_empty());
 }
 
 #[test]

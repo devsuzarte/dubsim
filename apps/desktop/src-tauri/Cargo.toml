@@ -1,6 +1,6 @@
 [package]
 name = "dubsim-desktop"
-description = "Shell Tauri do Simulador de Dublagem: comandos, eventos e injeção dos adaptadores (ADR-0011)."
+description = "Shell Tauri do DUBSIM: comandos, eventos e injeção dos adaptadores (ADR-0011)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -30,6 +30,8 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 [dev-dependencies]
 tempfile = "3"

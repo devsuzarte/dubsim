@@ -221,6 +221,16 @@ impl Sessoes {
         let view = cliente.esperar_view(std::time::Duration::from_secs(15));
         match view {
             Some(v) => {
+                let info = cliente.info();
+                app.guardar_sala_recente(&crate::dto::SalaRecente {
+                    alvo: format!("{}:{}", info.endereco, info.porta),
+                    codigo: info.codigo,
+                    nome: nome.to_string(),
+                    quando_ms: SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or_default(),
+                });
                 *trava(&self.ativa) = Some(Ativa::Cliente(cliente));
                 Ok(v)
             }
@@ -232,8 +242,16 @@ impl Sessoes {
     }
 
     /// Se este PC está só assistindo (espectador, RF-SES-15).
+    /// Na sala da rede, quem não tem personagem só assiste (inclusive o anfitrião).
     pub fn espectador(&self) -> bool {
-        matches!(trava(&self.ativa).as_ref(), Some(Ativa::Cliente(c)) if c.espectador())
+        match trava(&self.ativa).as_ref() {
+            Some(Ativa::Cliente(c)) => c.espectador(),
+            Some(Ativa::Host(h)) => {
+                let id = h.id_host();
+                !h.view().assignments.values().any(|dono| dono == &id)
+            }
+            _ => false,
+        }
     }
 
     pub fn info_lan(&self) -> Option<InfoSalaLan> {
@@ -241,6 +259,14 @@ impl Sessoes {
             Ativa::Host(h) => Some(h.info()),
             Ativa::Cliente(c) => Some(c.info()),
             Ativa::Local { .. } => None,
+        }
+    }
+
+    /// Testes: este PC "cai" (o app fecha sem avisar o anfitrião).
+    #[cfg(test)]
+    pub fn derrubar(&self) {
+        if let Some(Ativa::Cliente(c)) = trava(&self.ativa).take() {
+            c.derrubar();
         }
     }
 

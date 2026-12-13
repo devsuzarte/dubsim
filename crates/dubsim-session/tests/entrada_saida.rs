@@ -91,11 +91,21 @@ fn rf_ses_07_entrada_invalida() {
         rejected(&mut host, BETO, join(BETO, "  ")).code,
         RejectionCode::InvalidName
     );
-    let mut recording = two_players_in(SessionState::Recording);
+    let mut closed = two_players_in(SessionState::Recording);
+    ok(&mut closed, HOST, Command::Close);
     assert_eq!(
-        rejected(&mut recording, BETO, join(BETO, "Beto")).code,
+        rejected(&mut closed, BETO, join(BETO, "Beto")).code,
         RejectionCode::InvalidState
     );
+}
+
+#[test]
+fn rf_ses_15_quem_chega_na_gravacao_entra_assistindo() {
+    let mut recording = two_players_in(SessionState::Recording);
+    ok(&mut recording, BETO, join(BETO, "Beto"));
+    let v = recording.view();
+    assert!(v.participants.iter().any(|x| x.id == p(BETO)));
+    assert!(!v.dubbers().iter().any(|x| x.id == p(BETO)));
 }
 
 #[test]

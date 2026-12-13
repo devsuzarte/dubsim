@@ -146,3 +146,39 @@ fn rf_prj_14_a_capa_escolhida_vai_no_pacote() {
     importar_pacote(&arquivo2, &destino2).unwrap();
     assert!(!destino2.join("capa.webp").exists());
 }
+
+#[test]
+fn rf_lan_17_estreia_so_com_as_gravacoes_monta_por_cima_da_cena() {
+    let t = tempfile::tempdir().unwrap();
+    // anfitrião: a cena com a gravação de todos
+    let host = t.path().join("host");
+    let p = cena_com_take();
+    materializar(&host, &p);
+    let arquivo = t.path().join("final.dub");
+    let m = exportar_gravacoes(&host, &p, &arquivo).unwrap();
+    assert!(m.so_gravacoes && m.inclui_gravacoes);
+    // o pacote não leva o vídeo nem as mídias da cena
+    let zip = zip::ZipArchive::new(fs::File::open(&arquivo).unwrap()).unwrap();
+    let nomes: Vec<&str> = zip.file_names().collect();
+    assert!(nomes.contains(&"audio/arq-t1.wav"), "{nomes:?}");
+    assert!(!nomes.contains(&"video.mp4") && !nomes.contains(&"audio/fundo.wav"));
+
+    // participante: já tem a cena (sem gravações) na biblioteca
+    let base = t.path().join("biblioteca");
+    let sem = dubsim_project::pacote::projeto_para_pacote(&p, false);
+    materializar(&base, &sem);
+    fs::remove_file(base.join("audio/arq-t1.wav")).ok();
+    let destino = t.path().join("final");
+    let q = aplicar_gravacoes(&arquivo, &base, &destino).unwrap();
+    assert_eq!(q, p);
+    assert!(destino.join("video.mp4").is_file());
+    assert!(destino.join("audio/arq-t1.wav").is_file());
+    // a cena da biblioteca continua sem gravações
+    assert!(load(&base).unwrap().takes.is_empty());
+
+    // pacote normal não serve aqui; de outra cena também não
+    let normal = t.path().join("normal.dub");
+    exportar_pacote(&host, &p, &normal, true).unwrap();
+    assert!(aplicar_gravacoes(&normal, &base, &t.path().join("x")).is_err());
+    assert!(!t.path().join("x").exists());
+}

@@ -10,6 +10,8 @@ export type Selecao =
   | { tipo: "clipe"; camada: string; clipe: string }
   | { tipo: "camada"; camada: string }
   | { tipo: "fala"; fala: string }
+  /** faixa F inteira (efeitos de voz do personagem) */
+  | { tipo: "personagem"; personagem: string }
   | null;
 
 /** O que foi clicado na linha do tempo. */

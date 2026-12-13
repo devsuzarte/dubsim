@@ -14,7 +14,12 @@
 //!   (revisão de 01/12/2026, tarde: na gravação e na regravação o jogador ouve a cena
 //!   original, nunca o que já foi dublado). Sem camada `Original`, tocam todas as camadas.
 //! - `Recording` (voz guia desligada): as camadas sem a `Original`; nenhum take toca.
-//! - `Take`: só o take pedido ("Ouvir minha voz"), sem camadas e sem outros takes.
+//! - `Take` ("Ouvir minha voz", revisão de 02/12/2026): o take pedido com os efeitos já
+//!   escolhidos e as camadas de fundo (A1, A2…, respeitando mudo), sem a `Original` e
+//!   sem outros takes.
+//!
+//! Efeitos de uma gravação, na ordem: os do take, os da fala e os da faixa F do
+//! personagem (`line_effects` e `character_effects`).
 //!
 //! Itens que passam do fim da cena são cortados no fim; itens que começam depois do
 //! fim, ou cujo arquivo não está no projeto, ficam fora do plano (`validate` acusa o
@@ -50,7 +55,8 @@ pub enum MixPurpose {
     RecordingWithGuide { line: LineId },
     /// Takes ativos substituem a voz original.
     Export,
-    /// Só este take ("Ouvir minha voz"): nenhuma camada e nenhum outro take.
+    /// Este take ("Ouvir minha voz") com as camadas de fundo, sem a `Original` e sem
+    /// outros takes.
     Take { take: TakeId },
 }
 
@@ -119,6 +125,11 @@ impl Project {
         if let MixPurpose::Recording { line } = &purpose {
             mute_line(line);
         }
+        if let MixPurpose::Take { take } = &purpose {
+            if let Some(t) = self.takes.iter().find(|t| &t.id == take) {
+                mute_line(&t.line);
+            }
+        }
 
         let mut items = Vec::new();
         for layer in &self.layers {
@@ -131,7 +142,7 @@ impl Project {
                     original || !has_original
                 }
                 MixPurpose::Recording { .. } => !original,
-                MixPurpose::Take { .. } => false,
+                MixPurpose::Take { .. } => !layer.muted && !original,
             };
             if !plays {
                 continue;
@@ -192,7 +203,7 @@ impl Project {
                 take.start_ms.saturating_add(take.trim_in_ms),
                 take.duration_ms,
                 take.gain_db,
-                non_empty(&take.effects).into_iter().collect(),
+                self.voice_effects(take),
                 &[],
             ) {
                 items.push(item);
@@ -209,7 +220,7 @@ impl Project {
                         t.start_ms.saturating_add(t.trim_in_ms),
                         t.duration_ms,
                         t.gain_db,
-                        non_empty(&t.effects).into_iter().collect(),
+                        self.voice_effects(t),
                         &[],
                     ) {
                         items.push(item);
@@ -222,6 +233,24 @@ impl Project {
             duration_ms: self.duration_ms,
             items,
         }
+    }
+
+    /// Efeitos de uma gravação: os do take, os da fala e os da faixa F do personagem.
+    pub fn voice_effects(&self, take: &Take) -> Vec<CadeiaConfig> {
+        let personagem = self
+            .lines
+            .iter()
+            .find(|l| l.id == take.line)
+            .map(|l| &l.character);
+        [
+            Some(&take.effects),
+            self.line_effects.get(&take.line),
+            personagem.and_then(|c| self.character_effects.get(c)),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(non_empty)
+        .collect()
     }
 
     /// Take ativo da fala, se existir e for mesmo dessa fala.

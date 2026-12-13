@@ -90,6 +90,9 @@ pub struct InfoSalaLan {
     /// Todos os endereços que os amigos podem tentar (o primeiro é `endereco`).
     pub enderecos: Vec<String>,
     pub porta: u16,
+    /// Id deste PC na sala (participante da sessão). Os perfis são locais: dois PCs podem
+    /// ter "perfil-1", então a interface usa este id para saber quem é ela.
+    pub eu: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -126,4 +129,14 @@ pub struct ProgressoExportacao {
     pub fracao: f32,
     pub destino: String,
     pub mensagem: Option<String>,
+}
+
+/// Sala da rede em que este PC estava (para voltar depois de fechar o app ou cair).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct SalaRecente {
+    /// Endereço do anfitrião (ip:porta), usado para entrar de novo.
+    pub alvo: String,
+    pub codigo: String,
+    pub nome: String,
+    pub quando_ms: u64,
 }

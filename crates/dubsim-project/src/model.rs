@@ -60,6 +60,13 @@ pub struct Project {
     pub takes: Vec<Take>,
     /// Take ativo por fala (RF-DUB-07).
     pub active_takes: BTreeMap<LineId, TakeId>,
+    /// Efeitos de voz da faixa F do personagem (pedido de 02/12/2026): valem para as
+    /// gravações de todas as falas dele. Configuração, nunca altera o take (regra 5).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub character_effects: BTreeMap<CharacterId, CadeiaConfig>,
+    /// Efeitos de voz de uma fala só (somados aos do personagem).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub line_effects: BTreeMap<LineId, CadeiaConfig>,
 }
 
 /// CONTRATO: referência ao vídeo principal.

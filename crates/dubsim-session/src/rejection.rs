@@ -21,6 +21,8 @@ pub enum RejectionCode {
     IdentityMismatch,
     /// Nome de participante vazio.
     InvalidName,
+    /// Foto inválida ou grande demais.
+    InvalidAvatar,
     /// Sessão no limite de participantes.
     SessionFull,
     /// Versão de protocolo diferente da do host (RF-SES-07).
@@ -83,6 +85,7 @@ impl RejectionCode {
             RejectionCode::AlreadyJoined => "already_joined",
             RejectionCode::IdentityMismatch => "identity_mismatch",
             RejectionCode::InvalidName => "invalid_name",
+            RejectionCode::InvalidAvatar => "invalid_avatar",
             RejectionCode::SessionFull => "session_full",
             RejectionCode::IncompatibleVersion => "incompatible_version",
             RejectionCode::WrongSession => "wrong_session",

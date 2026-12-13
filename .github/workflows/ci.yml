@@ -1,6 +1,6 @@
 # CI do Simulador de Dublagem (tarefa 7.1).
-# O projeto ainda não tem repositório remoto: este arquivo fica pronto para quando
-# houver. Até lá, use scripts/verificar.ps1 no Windows, que faz as mesmas etapas.
+# Localmente, scripts/verificar.ps1 no Windows faz as mesmas etapas.
+# A release (instalador assinado + latest.json) fica em release.yml.
 name: ci
 
 on:
@@ -39,13 +39,18 @@ jobs:
           node-version: lts/*
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
+      - name: FFmpeg (sidecar do instalador)
+        shell: pwsh
+        working-directory: .
+        run: ./scripts/baixar-ffmpeg.ps1
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
       - name: Lint do shell Tauri
         run: cargo clippy -p dubsim-desktop -- -D warnings
       - name: Build e instalador NSIS
-        run: npm run tauri build
+        # sem a chave do updater no CI comum: não gera o pacote de atualização assinado
+        run: npm run tauri build -- --config src-tauri/tauri.ci.conf.json
       - uses: actions/upload-artifact@v4
         with:
           name: instalador-windows

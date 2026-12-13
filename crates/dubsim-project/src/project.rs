@@ -122,6 +122,8 @@ impl Project {
             lines: Vec::new(),
             takes: Vec::new(),
             active_takes: Default::default(),
+            character_effects: Default::default(),
+            line_effects: Default::default(),
         }
     }
 
@@ -131,7 +133,7 @@ impl Project {
     /// da cena (`self.id`) fica o mesmo depois de editada e de exportada em `.dub`.
     /// FNV-1a de 64 bits sobre o JSON desses campos (igual em todo PC e compilação).
     pub fn revision(&self) -> String {
-        let conteudo = serde_json::json!({
+        let mut conteudo = serde_json::json!({
             "duration_ms": self.duration_ms,
             "video": self.video,
             "sources": self.sources,
@@ -139,6 +141,14 @@ impl Project {
             "characters": self.characters,
             "lines": self.lines,
         });
+        // efeitos das faixas F e das falas: só entram quando existem, para a revisão das
+        // cenas antigas continuar a mesma
+        if !self.character_effects.is_empty() {
+            conteudo["character_effects"] = serde_json::json!(self.character_effects);
+        }
+        if !self.line_effects.is_empty() {
+            conteudo["line_effects"] = serde_json::json!(self.line_effects);
+        }
         let bytes = serde_json::to_vec(&conteudo).unwrap_or_default();
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for b in bytes {

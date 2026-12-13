@@ -32,6 +32,10 @@ pub(crate) struct SessionData {
     pub ready_for_results: BTreeSet<ParticipantId>,
     pub scene_status: BTreeMap<ParticipantId, crate::SceneStatus>,
     pub suggestions: Vec<crate::SceneSuggestion>,
+    pub offline: BTreeSet<ParticipantId>,
+    pub final_ready: BTreeSet<ParticipantId>,
+    pub final_progress: BTreeMap<ParticipantId, u8>,
+    pub ready_to_watch: BTreeSet<ParticipantId>,
 }
 
 fn inconsistent(event: &Event, reason: impl Into<String>) -> ReplicaError {
@@ -64,10 +68,7 @@ impl SessionData {
                     script: script.clone(),
                     host: host.clone(),
                     max_participants: *max_participants,
-                    participants: vec![ParticipantView {
-                        id: host.clone(),
-                        name: host_name.clone(),
-                    }],
+                    participants: vec![ParticipantView::new(host.clone(), host_name.clone())],
                     spectators: Vec::new(),
                     state: SessionState::Lobby,
                     assignments: BTreeMap::new(),
@@ -80,6 +81,10 @@ impl SessionData {
                     ready_for_results: BTreeSet::new(),
                     scene_status: BTreeMap::new(),
                     suggestions: Vec::new(),
+                    offline: BTreeSet::new(),
+                    final_ready: BTreeSet::new(),
+                    final_progress: BTreeMap::new(),
+                    ready_to_watch: BTreeSet::new(),
                 })
             }
             _ => Err(ReplicaError::MissingSessionCreated {
@@ -108,6 +113,11 @@ impl SessionData {
         self.script.character(id)
     }
 
+    /// Se o participante dubla (tem ao menos um personagem).
+    pub fn is_dubber(&self, id: &ParticipantId) -> bool {
+        self.assignments.values().any(|dono| dono == id)
+    }
+
     /// Personagens do participante, na ordem do roteiro.
     pub fn characters_of(&self, participant: &ParticipantId) -> Vec<CharacterId> {
         self.script
@@ -130,10 +140,8 @@ impl SessionData {
                         format!("«{participant}» já está na sessão"),
                     ));
                 }
-                self.participants.push(ParticipantView {
-                    id: participant.clone(),
-                    name: name.clone(),
-                });
+                self.participants
+                    .push(ParticipantView::new(participant.clone(), name.clone()));
                 // sem entrada = tem a cena; quem entra pela rede informa logo em seguida
                 // (scene_status) se precisa baixar (RF-LAN-14)
             }
@@ -144,10 +152,8 @@ impl SessionData {
                         format!("«{participant}» já está na sessão"),
                     ));
                 }
-                self.spectators.push(ParticipantView {
-                    id: participant.clone(),
-                    name: name.clone(),
-                });
+                self.spectators
+                    .push(ParticipantView::new(participant.clone(), name.clone()));
             }
             Event::RoleChanged {
                 participant,
@@ -194,6 +200,7 @@ impl SessionData {
                     ));
                 }
                 self.spectators.retain(|p| &p.id != participant);
+                self.offline.remove(participant);
             }
             Event::ParticipantLeft { participant, .. } => {
                 if !self.is_participant(participant) {
@@ -208,6 +215,10 @@ impl SessionData {
                 self.scene_status.remove(participant);
                 self.suggestions.retain(|s| &s.by != participant);
                 self.assignments.retain(|_, owner| owner != participant);
+                self.offline.remove(participant);
+                self.final_ready.remove(participant);
+                self.final_progress.remove(participant);
+                self.ready_to_watch.remove(participant);
             }
             Event::StateChanged { from, to } => {
                 if *from != self.state {
@@ -284,6 +295,9 @@ impl SessionData {
                 self.consolidation = None;
                 self.premiere_plays = 0;
                 self.ready_for_results.clear();
+                self.final_ready.clear();
+                self.final_progress.clear();
+                self.ready_to_watch.clear();
                 self.suggestions
                     .retain(|s| s.scene != script.scene || s.version != script.version);
                 for p in &self.participants {
@@ -306,6 +320,9 @@ impl SessionData {
                 self.consolidation = None;
                 self.premiere_plays = 0;
                 self.ready_for_results.clear();
+                self.final_ready.clear();
+                self.final_progress.clear();
+                self.ready_to_watch.clear();
             }
             Event::SceneSuggested { suggestion } => {
                 self.suggestions
@@ -326,6 +343,58 @@ impl SessionData {
                     ));
                 }
                 self.ready_for_results.insert(participant.clone());
+            }
+            Event::PresenceChanged {
+                participant,
+                online,
+            } => {
+                if !self.is_participant(participant) && !self.is_spectator(participant) {
+                    return Err(inconsistent(
+                        event,
+                        format!("«{participant}» não está na sessão"),
+                    ));
+                }
+                if *online {
+                    self.offline.remove(participant);
+                } else {
+                    self.offline.insert(participant.clone());
+                }
+            }
+            Event::FinalReady { participant } => {
+                self.final_ready.insert(participant.clone());
+                self.final_progress.remove(participant);
+            }
+            Event::FinalProgressChanged {
+                participant,
+                progress,
+            } => {
+                self.final_progress.insert(participant.clone(), *progress);
+            }
+            Event::ParticipantReadyToWatch { participant } => {
+                if !self.is_participant(participant) {
+                    return Err(inconsistent(
+                        event,
+                        format!("«{participant}» não está na sessão"),
+                    ));
+                }
+                self.ready_to_watch.insert(participant.clone());
+            }
+            Event::AvatarChanged {
+                participant,
+                avatar,
+            } => {
+                let Some(p) = self
+                    .participants
+                    .iter_mut()
+                    .chain(self.spectators.iter_mut())
+                    .find(|p| &p.id == participant)
+                else {
+                    return Err(inconsistent(
+                        event,
+                        format!("«{participant}» não está na sessão"),
+                    ));
+                };
+                p.avatar = avatar.clone();
             }
         }
         self.applied_events += 1;
@@ -353,6 +422,10 @@ impl SessionData {
             script: self.script.clone(),
             scene_status: self.scene_status.clone(),
             suggestions: self.suggestions.clone(),
+            offline: self.offline.clone(),
+            final_ready: self.final_ready.clone(),
+            final_progress: self.final_progress.clone(),
+            ready_to_watch: self.ready_to_watch.clone(),
         }
     }
 }

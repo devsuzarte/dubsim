@@ -1,28 +1,34 @@
 // Tela 4 · Sala — revisões de 30/11 e 01/12/2026.
+// - Tela centralizada (como o início). Código da sala com botão de copiar.
+// - Todo mundo entra assistindo: quem pega um personagem passa para "Participantes"; quem
+//   fica sem personagem (ou chega depois que todos foram pegos) fica em "Espectadores".
+// - Microfone separado dos participantes, com o medidor na largura toda.
+// - "Começar dublagem" só para quem hospeda, acima dos participantes, com o botão quadrado de
+//   "Adicionar jogador neste PC" ao lado.
 // - A cena não vai sozinha para os amigos: cada um clica em "Baixar a cena" (fica na
-//   biblioteca dele; quem já tem a mesma versão não baixa de novo). A sala mostra quem está
-//   pronto, baixando (%) ou sem a cena, e a dublagem só começa com todos prontos.
-// - O anfitrião troca a cena sem fechar a sala; os amigos indicam cenas da biblioteca deles.
-// - Ao fim de cada rodada todos voltam para cá ("Voltar ao lobby").
-// A sala é sempre aberta na rede (código e endereço); quem está no mesmo computador entra
-// por "Adicionar jogador neste PC". Aba "entrar": participar da sala de outra pessoa.
-// Cada jogador pega seu personagem; o anfitrião começa a gravação para todos.
-// Núcleo: iniciarSessao("lan_host"), entrarSalaLan, infoSalaLan, comandoSessao
-// (join, claim/release, start_recording), listarDispositivos, escolherEntrada.
+//   biblioteca dele). Só quem dubla precisa da cena para começar.
+// - Quem caiu e entra de novo com o código volta para o estúdio ou para a sala de espera.
+// Núcleo: iniciarSessao("lan_host"), infoSalaLan, comandoSessao (join, claim/release,
+// start_recording), listarDispositivos, escolherEntrada, baixarCena, trocarCena.
 import { useEffect, useRef, useState } from "react";
 import { useAparencia } from "../estado/aparencia";
 import { useAcao, useApp, useEventoNucleo } from "../estado/contexto";
+import type { AvisoNucleo } from "../servicos/nucleo";
+import { mensagemDeErro } from "../util/formato";
 import { abrirSelecao, cmd, comecarGravacao, excluidosDaSessao, jogadoresDoModo, pegarPersonagem } from "../estado/sessao";
 import { useEntradaEscalonada, useTituloRevelado } from "../animacao/ganchos";
 import { BotaoVoltar } from "../componentes/Basicos";
 import { avisar } from "../util/notificar";
 import { tr } from "../i18n";
-import { Avatar } from "../componentes/Avatar";
 import { Icone } from "../componentes/Icone";
 import { Modal } from "../componentes/Modal";
 import { MedidorMic } from "../componentes/MedidorMic";
-import type { Dispositivos, InfoSalaLan, JogadorLocal } from "../tipos/estudio";
+import { SeletorMic } from "../componentes/SeletorMic";
+import { useSairDaSala } from "../componentes/SairDaSala";
+import { CartaoJogador, dubladores, espectadoresDa } from "../componentes/Jogadores";
+import type { InfoSalaLan, JogadorLocal } from "../tipos/estudio";
 import type { ProjetoResumo } from "../tipos/projeto";
+import type { ParticipantView, SessionView } from "../tipos/sessao";
 import { corDoJogador, corDoPersonagem } from "../util/cores";
 import { mmss, sigla } from "../util/formato";
 
@@ -35,9 +41,9 @@ export function Sala() {
   const { urlDaImagem } = useAparencia();
   const { rodar, ocupado } = useAcao();
   const [info, setInfo] = useState<InfoSalaLan | null>(null);
-  const [dispositivos, setDispositivos] = useState<Dispositivos | null>(null);
-  const [entradas, setEntradas] = useState<Record<string, string>>({});
+  const [adicionando, setAdicionando] = useState(false);
   const [nomeNovo, setNomeNovo] = useState("");
+  const [copiado, setCopiado] = useState(false);
   // Windows: null = fora do Windows ou desconhecido; false = sem regra (pode bloquear amigos)
   const [firewall, setFirewall] = useState<boolean | null>(null);
   const [escolherCena, setEscolherCena] = useState<null | "trocar" | "indicar">(null);
@@ -46,6 +52,7 @@ export function Sala() {
   const titulo = useRef<HTMLHeadingElement | null>(null);
 
   useTituloRevelado(titulo);
+  const { pedirSair, popup: popupSair } = useSairDaSala();
   useEntradaEscalonada(raiz, ".js-entrada", [sessao?.session_id ?? ""]);
 
   const emSala =
@@ -59,25 +66,25 @@ export function Sala() {
   const statusDe = (id: string) => sessao?.scene_status[id] ?? { ready: true, progress: 100 };
   const euLocal = locais.find((j) => sessao?.participants.some((x) => x.id === j.id));
   const minhaCena = euLocal ? statusDe(euLocal.id) : { ready: true, progress: 100 };
-  const todosProntos = emSala && sessao!.participants.every((x) => statusDe(x.id).ready);
-  // espectador (RF-SES-15): assiste à dublagem, à estreia e à nota sem dublar
-  const espectadores = sessao?.spectators ?? [];
-  const souEspectador = emSala && locais.length > 0 && locais.every((j) => espectadores.some((x) => x.id === j.id));
+  const quemDubla = emSala ? dubladores(sessao!) : [];
+  const quemAssiste = emSala ? espectadoresDa(sessao!) : [];
+  // só quem dubla precisa da cena; quem assiste recebe a dublagem pronta
+  const todosProntos = emSala && quemDubla.every((x) => statusDe(x.id).ready);
+  const escolhendo = emSala && sessao!.state === "character_selection";
 
   // "Dublar com amigos": abre a sala na rede com a cena escolhida.
+  // Uma vez só por montagem (no modo de desenvolvimento o React roda o efeito duas vezes).
+  const abrindo = useRef(false);
   useEffect(() => {
-    if (aba !== "amigos" || emSala || !p) return;
-    let vivo = true;
+    if (aba !== "amigos" || emSala || !p || abrindo.current) return;
+    abrindo.current = true;
     const jogadores = jogadoresDoModo("lan_host", perfil);
     void rodar(async () => abrirSelecao(nucleo, await nucleo.iniciarSessao("lan_host", jogadores))).then(async (s) => {
-      if (!vivo || !s) return;
+      if (!s) return;
       definirSessao(s);
       definirModo("lan_host", jogadores);
       setInfo(await nucleo.infoSalaLan().catch(() => null));
     });
-    return () => {
-      vivo = false;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aba]);
 
@@ -105,38 +112,17 @@ export function Sala() {
     if (ok) setFirewall(true);
   }
 
+
+  // Quem está na sala acompanha a rodada: dublando → estúdio; terminou ou só assiste → sala
+  // de espera; estreia começou → resultado. Vale também para quem caiu e voltou.
   useEffect(() => {
-    let vivo = true;
-    nucleo
-      .listarDispositivos()
-      .then((d) => vivo && setDispositivos(d))
-      .catch(() => vivo && setDispositivos({ entradas: [], saidas: [] }));
-    return () => {
-      vivo = false;
-    };
-  }, [nucleo]);
-  useEventoNucleo<Dispositivos>((n, f) => n.aoDispositivos(f), setDispositivos);
-
-  // Convidado: vai para o estúdio quando o anfitrião começar a gravação. O espectador fica
-  // aqui acompanhando e vai para a estreia junto com todos.
-  useEffect(() => {
-    if (!emSala) return;
-    if (souEspectador) {
-      if (sessao?.state === "review" || sessao?.state === "results") navegar({ nome: "resultado" });
-      return;
-    }
-    if (sessao?.state === "recording" && !souHost) navegar({ nome: "estudio" });
-  }, [emSala, sessao?.state, souHost, souEspectador, navegar]);
-
-  const podeTrocarPapel = emSala && ["lobby", "character_selection", "results"].includes(sessao!.state);
-
-  async function trocarPapel(quem: string, assistir: boolean) {
-    const s = await rodar(() => nucleo.comandoSessao(quem, cmd.papel(assistir)), { titulo: tr("Não deu para trocar") });
-    if (!s) return;
-    definirSessao(s);
-    if (assistir) avisar.info(tr("Você vai assistir"), tr("Seus personagens ficaram livres para outra pessoa."));
-    else avisar.sucesso(tr("Você vai dublar"), tr("Escolha um personagem."));
-  }
+    if (!emSala || !sessao) return;
+    const meus = locais.filter((j) => sessao.participants.some((x) => x.id === j.id));
+    const dublo = meus.some((j) => Object.values(sessao.assignments).includes(j.id));
+    const falta = meus.some((j) => Object.values(sessao.assignments).includes(j.id) && !sessao.finished.includes(j.id));
+    if (sessao.state === "recording") navegar(dublo && falta ? { nome: "estudio" } : { nome: "espera" });
+    else if (sessao.state === "review") navegar(sessao.premiere_plays > 0 ? { nome: "resultado" } : { nome: "espera" });
+  }, [emSala, sessao, locais, navegar]);
 
   // capa da cena da sala: a da biblioteca deste PC (se a cena já estiver aqui)
   const [capaDaSala, setCapaDaSala] = useState<string | null>(null);
@@ -162,6 +148,17 @@ export function Sala() {
     if (aba === "entrar" && !emSala && !sessao) navegar({ nome: "inicio" });
   }, [aba, emSala, sessao, navegar]);
 
+  async function copiarCodigo() {
+    if (!info) return;
+    try {
+      await navigator.clipboard.writeText(info.codigo);
+      setCopiado(true);
+      window.setTimeout(() => setCopiado(false), 1600);
+    } catch {
+      avisar.falha(tr("Não foi possível copiar. Selecione o código e copie com Ctrl+C."));
+    }
+  }
+
   async function adicionarJogadorLocal(e: React.FormEvent) {
     e.preventDefault();
     if (!sessao) return;
@@ -174,6 +171,7 @@ export function Sala() {
     definirSessao(s);
     definirModo("lan_host", [...locais, novo]);
     setNomeNovo("");
+    setAdicionando(false);
   }
 
   async function trocar(personagem: string) {
@@ -191,10 +189,6 @@ export function Sala() {
     if (s) definirSessao(s);
   }
 
-  async function escolherMic(participante: string, id: string) {
-    setEntradas((e) => ({ ...e, [participante]: id }));
-    await rodar(() => nucleo.escolherEntrada(participante, id));
-  }
 
   async function abrirCenas(tipo: "trocar" | "indicar") {
     const lista = await rodar(() => nucleo.biblioteca());
@@ -214,50 +208,92 @@ export function Sala() {
     if (s) definirSessao(s);
   }
 
+  // "Baixar a cena": o botão mostra na hora que está baixando (e quanto) e não aceita outro
+  // clique; se der erro (ou o anfitrião não começar a enviar), aparece um popup.
+  const [pedidoDeCena, setPedidoDeCena] = useState(false);
+  const [erroCena, setErroCena] = useState<string | null>(null);
+  const baixando = pedidoDeCena || (minhaCena.progress > 0 && !minhaCena.ready);
+  const pctBaixado = Math.max(0, Math.min(99, minhaCena.progress <= 1 ? 0 : minhaCena.progress));
+
   async function baixar() {
-    await rodar(async () => {
+    if (baixando) return;
+    setPedidoDeCena(true);
+    setErroCena(null);
+    try {
       await nucleo.baixarCena();
-      return true;
-    });
+    } catch (e) {
+      setPedidoDeCena(false);
+      setErroCena(mensagemDeErro(e));
+    }
   }
+
+  // terminou (ou o núcleo voltou a dizer "sem a cena", depois de um erro)
+  useEffect(() => {
+    if (minhaCena.ready) setPedidoDeCena(false);
+  }, [minhaCena.ready]);
+
+  // o núcleo avisa quando a cena chegou mas não pôde ser guardada
+  useEventoNucleo<AvisoNucleo>(
+    (n, f) => n.aoAviso(f),
+    (a) => {
+      if (a.contexto !== "cena") return;
+      setPedidoDeCena(false);
+      setErroCena(a.mensagem);
+    },
+  );
+
+  // sem nenhum sinal do anfitrião por um tempo: libera o botão e explica
+  const ultimoProgresso = minhaCena.progress;
+  useEffect(() => {
+    if (!pedidoDeCena || minhaCena.ready) return;
+    const t = window.setTimeout(() => {
+      setPedidoDeCena(false);
+      setErroCena(
+        tr("O anfitrião não começou a enviar a cena. Confira se os dois PCs estão na mesma rede e se o Firewall do PC de quem hospeda liberou a sala, e tente de novo."),
+      );
+    }, 45_000);
+    return () => window.clearTimeout(t);
+  }, [pedidoDeCena, ultimoProgresso, minhaCena.ready]);
 
   async function comecar() {
     if (!sessao || !p) return;
     if (!todosProntos) {
-      avisar.aviso(tr("Ainda não dá para começar"), tr("Espere todos baixarem a cena antes de começar."));
+      avisar.aviso(tr("Ainda não dá para começar"), tr("Espere quem vai dublar baixar a cena antes de começar."));
       return;
     }
     const s = await rodar(() => comecarGravacao(nucleo, sessao, p, excluidosDaSessao(sessao.session_id)));
-    if (!s) return;
-    definirSessao(s);
-    if (s.state === "recording") navegar({ nome: "estudio" });
+    if (s) definirSessao(s);
   }
 
   const participantes = emSala ? sessao!.participants : [];
   const algumDono = emSala && Object.keys(sessao!.assignments).length > 0;
+  const eDestePc = (id: string) => locais.some((l) => l.id === id);
+
+  function situacaoDe(s: SessionView, j: ParticipantView, dubla: boolean) {
+    if (s.offline?.includes(j.id)) return { tom: "fora" as const, texto: tr("caiu da sala") };
+    if (!dubla) return undefined;
+    const st = statusDe(j.id);
+    if (st.ready) return { tom: "ok" as const, texto: tr("cena pronta") };
+    if (st.progress > 0) return { tom: "andamento" as const, texto: tr("baixando a cena ({p}%)", { p: st.progress }) };
+    return { tom: "falta" as const, texto: tr("sem a cena") };
+  }
 
   return (
-    <div className="tela tela--sala" ref={raiz}>
-
+    <div className="tela tela--sala tela--centro" ref={raiz}>
       <main className="sala">
+        <div className="sala__topo js-entrada" data-tauri-drag-region>
+          <BotaoVoltar
+            rotulo={emSala ? tr("Sair da sala") : tr("Voltar ao início")}
+            aoClicar={() => {
+              if (!emSala) return navegar({ nome: "inicio" });
+              pedirSair();
+            }}
+          />
+          <h1 className="sala__topo-titulo" ref={titulo}>
+            {souHost || (aba === "amigos" && !emSala) ? tr("Hospedar sala") : tr("Sala")}
+          </h1>
+        </div>
         <section className="sala__principal">
-          <div className="sala__topo js-entrada">
-            <BotaoVoltar
-              rotulo={emSala ? tr("Sair da sala") : tr("Voltar ao início")}
-              aoClicar={() => {
-                if (!emSala) return navegar({ nome: "inicio" });
-                void nucleo.sairSala().finally(() => {
-                  definirSessao(null);
-                  definirModo(null, []);
-                  navegar({ nome: "inicio" });
-                });
-              }}
-            />
-            <h1 className="sala__topo-titulo" ref={titulo}>
-              {souHost || (aba === "amigos" && !emSala) ? tr("Hospedar sala") : tr("Sala")}
-            </h1>
-          </div>
-
           {aba === "amigos" && !p && (
             <p className="texto-suave">{tr("Escolha uma cena na biblioteca da tela inicial antes de chamar os amigos.")}</p>
           )}
@@ -266,7 +302,18 @@ export function Sala() {
             <div className="sala__codigo js-entrada">
               <div className="sala__codigo-bloco">
                 <span className="rotulo">{tr("CÓDIGO DA SALA")}</span>
-                <span className="sala__codigo-valor mono">{info.codigo}</span>
+                <span className="sala__codigo-linha">
+                  <span className="sala__codigo-valor mono">{info.codigo}</span>
+                  <button
+                    type="button"
+                    className={`icone-botao sala__copiar${copiado ? " sala__copiar--ok" : ""}`}
+                    onClick={() => void copiarCodigo()}
+                    aria-label={copiado ? tr("Código copiado") : tr("Copiar código da sala")}
+                    title={copiado ? tr("Copiado!") : tr("Copiar código")}
+                  >
+                    <Icone nome={copiado ? "feito" : "copiar"} tamanho={18} />
+                  </button>
+                </span>
               </div>
               <div className="sala__codigo-bloco">
                 <span className="rotulo">{tr("ENDEREÇO")}</span>
@@ -276,8 +323,6 @@ export function Sala() {
                   </span>
                 ))}
               </div>
-              <span className="texto-suave texto-pequeno sala__dica">
-                {tr("Na rede, os amigos usam \"Entrar em sala\" com este código (ou o endereço, se o código não achar). No mesmo PC, use \"Adicionar jogador neste PC\".")}</span>
               {souHost && firewall === false && (
                 <div className="aviso-leve sala__firewall" role="status">
                   <span className="texto-pequeno">
@@ -301,25 +346,27 @@ export function Sala() {
                   {mmss(roteiro.duration_ms)} · {roteiro.characters.length} {" "}{tr("personagens ·")}{" "}{roteiro.lines.length} {" "}{tr("falas")}</span>
               </div>
               <div className="sala__cena-acoes">
-                {souEspectador && <span className="selo-pronto selo-pronto--assistindo">{tr("Assistindo")}</span>}
-                {!souHost && !souEspectador && !minhaCena.ready && minhaCena.progress === 0 && (
-                  <button type="button" className="botao botao--laranja" onClick={() => void baixar()} disabled={ocupado}>
-                    <Icone nome="baixar" tamanho={16} /> {" "}{tr("Baixar a cena")}</button>
+                {!souHost && !minhaCena.ready && (
+                  <button
+                    type="button"
+                    className={`botao botao--laranja botao-baixar${baixando ? " botao-baixar--ativo" : ""}`}
+                    onClick={() => void baixar()}
+                    disabled={baixando}
+                    aria-busy={baixando}
+                    style={baixando ? ({ "--progresso": `${pctBaixado}%` } as React.CSSProperties) : undefined}
+                  >
+                    <span className="botao-baixar__texto" role={baixando ? "status" : undefined} aria-live="polite">
+                      <Icone nome="baixar" tamanho={16} />{" "}
+                      {baixando ? tr("Baixando… {p}%", { p: pctBaixado }) : tr("Baixar a cena")}
+                    </span>
+                  </button>
                 )}
-                {!souHost && !souEspectador && !minhaCena.ready && minhaCena.progress > 0 && (
-                  <div className="sala__progresso" role="status" aria-live="polite">
-                    <span className="texto-pequeno">{tr("Baixando a cena…")}{" "}{minhaCena.progress}%</span>
-                    <div className="barra">
-                      <div className="barra__preenchida" style={{ width: `${minhaCena.progress}%` }} />
-                    </div>
-                  </div>
-                )}
-                {!souHost && !souEspectador && minhaCena.ready && <span className="selo-pronto">{tr("Cena pronta neste PC")}</span>}
+                {!souHost && minhaCena.ready && <span className="selo-pronto">{tr("Cena pronta neste PC")}</span>}
                 {souHost && ["lobby", "character_selection", "results"].includes(sessao!.state) && (
                   <button type="button" className="botao botao--contorno" onClick={() => void abrirCenas("trocar")} disabled={ocupado}>
                     <Icone nome="pasta" tamanho={16} /> {" "}{tr("Trocar cena")}</button>
                 )}
-                {!souHost && !souEspectador && ["lobby", "character_selection", "results"].includes(sessao!.state) && (
+                {!souHost && ["lobby", "character_selection", "results"].includes(sessao!.state) && (
                   <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => void abrirCenas("indicar")} disabled={ocupado}>
                     <Icone nome="enviar" tamanho={16} /> {" "}{tr("Indicar uma cena minha")}</button>
                 )}
@@ -348,40 +395,7 @@ export function Sala() {
             </div>
           )}
 
-          {emSala && souEspectador && (
-            <div className="painel sala__assistindo js-entrada" role="status" aria-live="polite">
-              <span className="rotulo">{sessao!.state === "recording" ? tr("DUBLANDO AGORA") : tr("VOCÊ ESTÁ ASSISTINDO")}</span>
-              {sessao!.state === "recording" ? (
-                <>
-                  <p className="texto-suave texto-pequeno">
-                    {tr("Os dubladores estão gravando. A estreia começa para você assim que todos terminarem.")}</p>
-                  <div className="barra" aria-hidden="true">
-                    <div
-                      className="barra__preenchida"
-                      style={{
-                        width: `${Math.round((sessao!.finished.length / Math.max(1, sessao!.participants.length)) * 100)}%`,
-                      }}
-                    />
-                  </div>
-                  <span className="texto-pequeno">
-                    {sessao!.finished.length} {" "}{tr("de")}{" "}{sessao!.participants.length} {" "}{tr("terminaram ·")}{" "}{sessao!.takes.length} {" "}{tr("falas entregues")}</span>
-                </>
-              ) : (
-                <>
-                  <p className="texto-suave texto-pequeno">
-                    {tr("Espere o anfitrião começar. Você vê quem dubla quem e, no fim, a estreia e a nota com todo mundo.")}
-                  </p>
-                  {podeTrocarPapel && (
-                    <button type="button" className="botao botao--contorno botao--pequeno" onClick={() => void trocarPapel(locais[0]!.id, false)} disabled={ocupado}>
-                      <Icone nome="microfone" tamanho={16} /> {tr("Quero dublar")}
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          {emSala && (sessao!.state === "review" || sessao!.state === "results") && (
+          {emSala && sessao!.state === "results" && (
             <p className="aviso-leve js-entrada">
               {souHost
                 ? tr("A rodada terminou. Troque a cena ou abra a próxima rodada na tela de resultado.")
@@ -393,7 +407,7 @@ export function Sala() {
             <>
               <div className="sala__titulo">
                 <h2 className="titulo-grande">{tr("Quem dubla quem?")}</h2>
-                <p className="texto-suave">{tr("Cada jogador pega um personagem. Personagem sem dono fica com a voz original.")}</p>
+                <p className="texto-suave">{tr("Pegue um personagem para dublar. Personagem sem dono fica com a voz original.")}</p>
               </div>
               <div className="elenco">
                 {(roteiro?.characters ?? []).map((c, ci) => {
@@ -401,7 +415,7 @@ export function Sala() {
                   const nomeDono = dono ? (participantes.find((x) => x.id === dono)?.name ?? dono) : null;
                   const cor = p?.characters.some((x) => x.id === c.id) ? corDoPersonagem(p, c.id) : corDoJogador(ci);
                   const falas = roteiro?.lines.filter((l) => l.character === c.id).length ?? 0;
-                  const podeMexer = !souEspectador && (!dono || locais.some((j) => j.id === dono));
+                  const podeMexer = locais.length > 0 && (!dono || eDestePc(dono));
                   return (
                     <div key={c.id} className="cartao-personagem js-entrada" style={{ borderColor: dono ? cor : undefined }}>
                       <div className="cartao-personagem__topo">
@@ -411,22 +425,20 @@ export function Sala() {
                         <div className="cartao-personagem__dados">
                           <span className="cartao-personagem__nome">{c.name}</span>
                           <span className="texto-suave texto-pequeno">
-                            {falas} {falas === 1 ? "fala" : "falas"}
+                            {falas} {falas === 1 ? tr("fala") : tr("falas")}
                           </span>
                         </div>
                       </div>
                       <div className="cartao-personagem__dono">
                         <span>{nomeDono ?? tr("Livre (voz original)")}</span>
-                        {!souEspectador && (
-                          <button
-                            type="button"
-                            className="botao botao--contorno botao--pequeno"
-                            onClick={() => void trocar(c.id)}
-                            disabled={ocupado || !podeMexer || sessao!.state !== "character_selection"}
-                          >
-                            {dono ? tr("Trocar") : tr("Pegar")}
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className="botao botao--contorno botao--pequeno"
+                          onClick={() => void trocar(c.id)}
+                          disabled={ocupado || !podeMexer || !escolhendo}
+                        >
+                          {dono ? (eDestePc(dono) && locais.length === 1 ? tr("Soltar") : tr("Trocar")) : tr("Pegar")}
+                        </button>
                       </div>
                     </div>
                   );
@@ -438,132 +450,130 @@ export function Sala() {
 
         {emSala && (
           <aside className="sala__lateral">
-            <h2 className="rotulo">{tr("JOGADORES")}</h2>
-            {participantes.map((j, indice) => {
-              const local = locais.some((l) => l.id === j.id);
-              const escolhido = entradas[j.id] ?? dispositivos?.entradas.find((d) => d.padrao)?.id ?? "";
-              return (
-                <div key={j.id} className="cartao-jogador js-entrada">
-                  <div className="cartao-jogador__topo">
-                    <div className="cartao-jogador__avatar" style={{ background: corDoJogador(indice) }} aria-hidden="true">
-                      {j.id === perfil?.id && perfil.avatar ? <Avatar nome={j.name} foto={perfil.avatar} className="avatar__dentro" /> : sigla(j.name)}
-                    </div>
-                    <div className="cartao-jogador__dados">
-                      <span className="negrito">{j.name}</span>
-                      <span className="texto-suave texto-pequeno">
-                        {j.id === sessao!.host ? tr("Anfitrião") : tr("Participante")}
-                        {local ? tr(" · este PC") : tr(" · na rede")}
-                      </span>
-                      {sessao!.state === "recording" ? (
-                        <span className={`situacao ${sessao!.finished.includes(j.id) ? "situacao--pronto" : "situacao--baixando"}`}>
-                          {sessao!.finished.includes(j.id) ? tr("Terminou") : tr("Dublando")}
-                        </span>
-                      ) : (
-                        <SituacaoDaCena status={statusDe(j.id)} />
-                      )}
-                    </div>
+            <section className="painel sala__mic js-entrada" aria-labelledby="titulo-mic">
+              <h2 className="rotulo sala__mic-titulo" id="titulo-mic">
+                <Icone nome="microfone" tamanho={14} /> {tr("MICROFONE")}
+              </h2>
+              {locais
+                .filter((j) => participantes.some((x) => x.id === j.id))
+                .map((j) => (
+                  <div key={j.id} className="sala__mic-jogador">
+                    {locais.length > 1 && <span className="texto-pequeno negrito">{j.nome}</span>}
+                    <SeletorMic participante={j.id} rotulo={tr("Microfone de {nome}", { nome: j.nome })} />
+                    <MedidorMic participante={j.id} largo rotulo={tr("Nível do microfone de {nome}", { nome: j.nome })} />
                   </div>
-                  {local && podeTrocarPapel && j.id !== sessao!.host && (
-                    <div className="alternancia alternancia--cheia" role="radiogroup" aria-label={tr("Papel de {nome}", { nome: j.name })}>
-                      <button type="button" role="radio" aria-checked className="alternancia__opcao">
-                        <Icone nome="microfone" tamanho={14} /> {tr("Dublar")}
-                      </button>
-                      <button type="button" role="radio" aria-checked={false} className="alternancia__opcao" onClick={() => void trocarPapel(j.id, true)} disabled={ocupado}>
-                        <Icone nome="assistir" tamanho={14} /> {tr("Assistir")}
-                      </button>
-                    </div>
-                  )}
-                  {local && (
-                    <>
-                      <label className="campo">
-                        <span className="campo__rotulo">{tr("Microfone")}</span>
-                        <select className="selecao" value={escolhido} onChange={(e) => void escolherMic(j.id, e.target.value)}>
-                          {(dispositivos?.entradas ?? []).length === 0 && <option value="">{tr("Nenhum microfone encontrado")}</option>}
-                          {dispositivos?.entradas.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.nome}
-                              {d.padrao ? tr(" (padrão)") : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <MedidorMic participante={j.id} compacto />
-                    </>
-                  )}
-                </div>
-              );
-            })}
+                ))}
+            </section>
 
-            {espectadores.length > 0 && (
-              <div className="sala__espectadores">
-                <h2 className="rotulo">
-                  <Icone nome="assistir" tamanho={14} /> {" "}{tr("ESPECTADORES ·")}{" "}{espectadores.length}
-                </h2>
-                <ul>
-                  {espectadores.map((x) => (
-                    <li key={x.id} className="sala__espectador">
-                      <span className="sala__espectador-sigla" aria-hidden="true">
-                        {sigla(x.name)}
-                      </span>
-                      <span>{x.name}</span>
-                      {locais.some((l) => l.id === x.id) && <span className="texto-suave texto-mini">{tr("(você)")}</span>}
-                      {locais.some((l) => l.id === x.id) && podeTrocarPapel && (
-                        <button type="button" className="botao botao--fantasma botao--pequeno sala__espectador-acao" onClick={() => void trocarPapel(x.id, false)} disabled={ocupado}>
-                          {tr("Dublar")}
-                        </button>
-                      )}
-                      {souHost && (
-                        <button
-                          type="button"
-                          className="icone-botao icone-botao--mini"
-                          aria-label={tr("Remover {nome}", { nome: x.name })}
-                          title={tr("Remover da sala")}
-                          onClick={() =>
-                            void rodar(() => nucleo.comandoSessao(sessao!.host, { type: "kick", target: x.id })).then(
-                              (s) => s && definirSessao(s),
-                            )
-                          }
-                        >
-                          <Icone nome="fechar" tamanho={14} />
-                        </button>
-                      )}
-                    </li>
+            {souHost ? (
+              <div className="sala__comecar js-entrada">
+                <button
+                  type="button"
+                  className="sala__adicionar-botao"
+                  onClick={() => setAdicionando(true)}
+                  disabled={ocupado || !escolhendo}
+                  aria-label={tr("Adicionar jogador neste PC")}
+                  title={tr("Adicionar jogador neste PC")}
+                >
+                  <Icone nome="novo-personagem" tamanho={20} />
+                </button>
+                <button
+                  type="button"
+                  className="botao botao--laranja botao--grande sala__comecar-botao"
+                  onClick={() => void comecar()}
+                  disabled={ocupado || !algumDono || !todosProntos || !escolhendo}
+                  title={!algumDono ? tr("Ninguém pegou personagem ainda") : todosProntos ? undefined : tr("Quem dubla precisa ter a cena")}
+                >
+                  {todosProntos ? tr("Começar dublagem") : tr("Esperando baixarem a cena")}
+                </button>
+              </div>
+            ) : (
+              <p className="texto-suave texto-pequeno js-entrada">{tr("Escolha seu personagem. O anfitrião começa a dublagem para todos.")}</p>
+            )}
+
+            <section className="sala__grupo js-entrada" aria-labelledby="titulo-participantes">
+              <h2 className="rotulo sala__grupo-titulo" id="titulo-participantes">
+                {tr("PARTICIPANTES")} <span className="sala__contagem">{quemDubla.length}</span>
+              </h2>
+              {quemDubla.length === 0 ? (
+                <p className="texto-suave texto-pequeno sala__vazio">{tr("Ninguém pegou personagem ainda.")}</p>
+              ) : (
+                <ul className="lista-jogadores">
+                  {quemDubla.map((j) => (
+                    <CartaoJogador
+                      key={j.id}
+                      jogador={j}
+                      anfitriao={j.id === sessao!.host}
+                      voce={eDestePc(j.id)}
+                      situacao={situacaoDe(sessao!, j, true)}
+                    />
                   ))}
                 </ul>
-              </div>
-            )}
+              )}
+            </section>
 
-            {souHost && sessao!.state === "character_selection" && (
-              <form className="sala__adicionar" onSubmit={adicionarJogadorLocal}>
-                <label className="campo">
-                  <span className="campo__rotulo">{tr("Adicionar jogador neste PC")}</span>
-                  <input className="entrada" value={nomeNovo} placeholder={`Jogador ${locais.length + 1}`} onChange={(e) => setNomeNovo(e.target.value)} />
-                </label>
-                <button type="submit" className="botao botao--contorno botao--pequeno" disabled={ocupado}>
-                  <Icone nome="novo-personagem" tamanho={16} /> {" "}{tr("Adicionar")}</button>
-              </form>
-            )}
-
-            {souEspectador ? (
-              <p className="texto-suave texto-pequeno">{tr("Você só assiste: não precisa de microfone nem da cena.")}</p>
-            ) : souHost ? (
-              <button
-                type="button"
-                className="botao botao--laranja botao--grande"
-                onClick={comecar}
-                disabled={ocupado || !algumDono || !todosProntos || sessao!.state !== "character_selection"}
-                title={todosProntos ? undefined : tr("Todos precisam ter a cena")}
-              >
-                {todosProntos ? tr("Começar a dublagem") : tr("Esperando todos baixarem a cena")}
-              </button>
-            ) : (
-              <p className="texto-suave texto-pequeno">{tr("Escolha seu personagem. O anfitrião começa a dublagem para todos.")}</p>
-            )}
-            <span className="texto-suave texto-pequeno">
-              {tr("Cada um dubla as falas dos seus personagens. O resultado sai quando todos terminarem.")}</span>
+            <section className="sala__grupo js-entrada" aria-labelledby="titulo-espectadores">
+              <h2 className="rotulo sala__grupo-titulo" id="titulo-espectadores">
+                {tr("ESPECTADORES")} <span className="sala__contagem">{quemAssiste.length}</span>
+              </h2>
+              {quemAssiste.length === 0 ? (
+                <p className="texto-suave texto-pequeno sala__vazio">{tr("Todo mundo vai dublar.")}</p>
+              ) : (
+                <ul className="lista-jogadores">
+                  {quemAssiste.map((j) => (
+                    <CartaoJogador
+                      key={j.id}
+                      jogador={j}
+                      anfitriao={j.id === sessao!.host}
+                      voce={eDestePc(j.id)}
+                      situacao={situacaoDe(sessao!, j, false)}
+                    />
+                  ))}
+                </ul>
+              )}
+            </section>
           </aside>
         )}
       </main>
+
+      {popupSair}
+
+      <Modal titulo={tr("Não foi possível baixar a cena")} aberto={erroCena !== null} aoFechar={() => setErroCena(null)} largura="estreita">
+        <p className="texto-suave">{erroCena}</p>
+        <div className="linha-botoes linha-botoes--fim">
+          <button type="button" className="botao botao--fantasma" onClick={() => setErroCena(null)}>
+            {tr("Fechar")}
+          </button>
+          <button
+            type="button"
+            className="botao botao--laranja"
+            onClick={() => {
+              setErroCena(null);
+              void baixar();
+            }}
+          >
+            <Icone nome="baixar" tamanho={16} /> {tr("Tentar de novo")}
+          </button>
+        </div>
+      </Modal>
+
+      <Modal titulo={tr("Adicionar jogador neste PC")} aberto={adicionando} aoFechar={() => setAdicionando(false)} largura="estreita">
+        <form className="form-inline" onSubmit={adicionarJogadorLocal}>
+          <p className="texto-suave texto-pequeno">{tr("Para mais alguém dublar neste mesmo computador, com outro microfone.")}</p>
+          <label className="campo">
+            <span className="campo__rotulo">{tr("Nome")}</span>
+            <input className="entrada" value={nomeNovo} placeholder={tr("Jogador {n}", { n: locais.length + 1 })} onChange={(e) => setNomeNovo(e.target.value)} autoFocus />
+          </label>
+          <div className="linha-botoes linha-botoes--fim">
+            <button type="button" className="botao botao--fantasma" onClick={() => setAdicionando(false)}>
+              {tr("Cancelar")}
+            </button>
+            <button type="submit" className="botao botao--ciano" disabled={ocupado}>
+              <Icone nome="novo-personagem" tamanho={16} /> {tr("Adicionar")}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal
         titulo={escolherCena === "trocar" ? tr("Trocar a cena da sala") : tr("Indicar uma cena")}
@@ -596,10 +606,4 @@ export function Sala() {
       </Modal>
     </div>
   );
-}
-
-function SituacaoDaCena({ status }: { status: { ready: boolean; progress: number } }) {
-  if (status.ready) return <span className="situacao situacao--pronto">{tr("Pronto")}</span>;
-  if (status.progress > 0) return <span className="situacao situacao--baixando">{tr("Baixando")}{" "}{status.progress}%</span>;
-  return <span className="situacao situacao--falta">{tr("Sem a cena")}</span>;
 }

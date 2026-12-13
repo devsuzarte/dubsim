@@ -5,8 +5,9 @@
 //!   `rejected` (comando recusado);
 //! - participante → anfitrião: `CommandEnvelope` do núcleo de sessão;
 //! - arquivos: `cena.dub` (pacote da cena sem gravações, do anfitrião, RF-PRJ-09),
-//!   `final.dub` (a cena com todas as gravações, enviada ao entrar na revisão, para todos
-//!   assistirem à estreia e verem a mesma nota) e
+//!   `gravacoes.dub` (a dublagem final "só gravações": o projeto do anfitrião com as
+//!   gravações de todos e só os arquivos das vozes; cada um monta por cima da cena que já
+//!   tem), `final.dub` (a cena inteira com as gravações, para quem não tem a cena) e
 //!   `take/<fala>/<take>/<início_ms>` (take gravado, do participante), com SHA-256 e
 //!   confirmação pelo transporte (RF-SES-08).
 
@@ -17,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use dubsim_domain::{Line, LineId, ParticipantId, Script, SessionId, TakeId};
 use dubsim_net::{discovery, room_code, LanTransport};
@@ -66,6 +67,8 @@ enum MensagemHost {
 enum MensagemCliente {
     /// "Baixar a cena": o anfitrião manda o pacote da cena da sala.
     PedirCena,
+    /// Chegou o pacote "só gravações", mas a cena não está neste PC: manda a cena inteira.
+    PedirFinalCompleto,
 }
 
 /// Pacote de uma cena indicada, enviado ao anfitrião.
@@ -73,10 +76,10 @@ const ARQUIVO_INDICADA: &str = "indicada.dub";
 
 /// Id do arquivo do pacote da cena enviado a cada participante.
 const ARQUIVO_CENA: &str = "cena.dub";
-/// Id do pacote final (cena + gravações de todos) enviado ao entrar na revisão.
+/// Id do pacote final completo (cena + gravações de todos), para quem não tem a cena.
 const ARQUIVO_FINAL: &str = "final.dub";
-/// Espera máxima pelas confirmações do pacote final antes de tocar a estreia.
-const ESPERA_FINAL: Duration = Duration::from_secs(20);
+/// Id do pacote final "só gravações" (quem já tem a cena monta a dublagem por cima dela).
+const ARQUIVO_GRAVACOES: &str = "gravacoes.dub";
 
 fn para_bytes(m: &MensagemHost) -> Vec<u8> {
     serde_json::to_vec(m).expect("mensagem serializável")
@@ -117,11 +120,10 @@ pub struct HostLan {
     locais: Mutex<BTreeSet<ParticipantId>>,
     /// Indicação pedida a um participante: (cena, versão).
     indicada_pedida: Mutex<Option<(String, String)>>,
-    /// Estreia: pacote final enviado, quem ainda não confirmou e quando foi enviado.
+    /// Estreia: a dublagem final já foi preparada e enviada nesta rodada.
     final_enviado: AtomicBool,
-    final_pendentes: Mutex<BTreeSet<PeerId>>,
-    final_desde: Mutex<Option<Instant>>,
-    estreia_tocada: AtomicBool,
+    /// Pedidos de "Baixar a cena" atendidos (id do arquivo de cada envio).
+    pedidos_de_cena: AtomicU64,
     info: InfoSalaLan,
     parar: AtomicBool,
     _anuncio: Mutex<Option<discovery::AnnounceHandle>>,
@@ -154,14 +156,12 @@ impl HostLan {
         let resposta = discovery::respond(&codigo, porta).ok();
         let ips = ips_locais();
         let versao = script.version.clone();
-        let (mut sessao, _) = HostSession::new(
-            id,
-            script,
-            local.clone(),
-            nome,
-            SessionConfig::multiplayer(),
-        );
+        let (mut sessao, _) =
+            HostSession::new(id, script, local.clone(), nome, SessionConfig::lan());
         let _ = sessao.handle(&local, Command::StartCharacterSelection);
+        if let Some(foto) = app.foto_do_perfil() {
+            let _ = sessao.handle(&local, Command::SetAvatar { avatar: Some(foto) });
+        }
         let host = Arc::new(Self {
             app: Arc::downgrade(app),
             sessao: Mutex::new(sessao),
@@ -172,14 +172,13 @@ impl HostLan {
             locais: Mutex::new(BTreeSet::new()),
             indicada_pedida: Mutex::new(None),
             final_enviado: AtomicBool::new(false),
-            final_pendentes: Mutex::new(BTreeSet::new()),
-            final_desde: Mutex::new(None),
-            estreia_tocada: AtomicBool::new(false),
+            pedidos_de_cena: AtomicU64::new(0),
             info: InfoSalaLan {
                 codigo,
                 endereco: ips[0].clone(),
                 enderecos: ips,
                 porta,
+                eu: Some(jogador.to_string()),
             },
             parar: AtomicBool::new(false),
             _anuncio: Mutex::new(anuncio),
@@ -210,7 +209,32 @@ impl HostLan {
         *trava(&self._anuncio) = None;
         *trava(&self._resposta) = None;
         let _ = fs::remove_file(&self.pacote);
-        let _ = fs::remove_file(self.pacote.with_extension("final.dub"));
+        let _ = fs::remove_file(self.arquivo_final());
+        let _ = fs::remove_file(self.arquivo_gravacoes());
+    }
+
+    fn arquivo_final(&self) -> PathBuf {
+        self.pacote.with_extension("final.dub")
+    }
+
+    fn arquivo_gravacoes(&self) -> PathBuf {
+        self.pacote.with_extension("gravacoes.dub")
+    }
+
+    /// Informa ao núcleo se o par (participante da sala) está conectado.
+    fn presenca(&self, par: &PeerId, online: bool) {
+        let id = ParticipantId::new(par.as_str());
+        let mut s = trava(&self.sessao);
+        if membro(&s.view(), par) {
+            let host = s.host().clone();
+            let _ = s.handle(
+                &host,
+                Command::SetPresence {
+                    participant: id,
+                    online,
+                },
+            );
+        }
     }
 
     pub fn comando_local(&self, de: &ParticipantId, cmd: Command) -> Resultado<()> {
@@ -309,6 +333,11 @@ impl HostLan {
                         let sid = trava(&self.sessao).session_id().clone();
                         let _ = trava(&self.rede)
                             .send(&peer, para_bytes(&MensagemHost::Ola { session_id: sid }));
+                        self.presenca(&peer, true);
+                    }
+                    TransportEvent::PeerDisconnected { peer } => {
+                        // quem cai continua na sala e volta de onde parou
+                        self.presenca(&peer, false);
                     }
                     TransportEvent::Message { from, bytes } => self.ao_comando(&from, &bytes),
                     TransportEvent::FileReceived {
@@ -326,9 +355,17 @@ impl HostLan {
                         sha256,
                     } => self.ao_take(&from, &file_id, &bytes, &sha256.to_hex()),
                     TransportEvent::FileAcknowledged { to, file_id }
-                        if file_id.as_str() == ARQUIVO_FINAL =>
+                        if file_id.as_str() == ARQUIVO_FINAL
+                            || file_id.as_str() == ARQUIVO_GRAVACOES =>
                     {
-                        trava(&self.final_pendentes).remove(&to);
+                        // a dublagem final já está no PC dele
+                        let id = self.id_host();
+                        let _ = trava(&self.sessao).handle(
+                            &id,
+                            Command::MarkFinalReady {
+                                participant: ParticipantId::new(to.as_str()),
+                            },
+                        );
                     }
                     _ => {}
                 }
@@ -350,16 +387,30 @@ impl HostLan {
         let Ok(texto) = std::str::from_utf8(bytes) else {
             return;
         };
-        if let Ok(MensagemCliente::PedirCena) = serde_json::from_str::<MensagemCliente>(texto) {
-            self.enviar_pacote(de);
-            return;
+        match serde_json::from_str::<MensagemCliente>(texto) {
+            Ok(MensagemCliente::PedirCena) => return self.enviar_pacote(de),
+            Ok(MensagemCliente::PedirFinalCompleto) => return self.enviar_final(de, true),
+            Err(_) => {}
         }
         let participante = ParticipantId::new(de.as_str());
         let resposta = match CommandEnvelope::from_json(texto) {
+            Ok(env)
+                if matches!(env.payload, Command::Join { .. } | Command::Watch { .. })
+                    && membro(&self.view(), de) =>
+            {
+                // voltou depois de cair (o app reabriu): a sala vai de novo, inteira, e ele
+                // continua de onde parou (personagens, gravações entregues, estreia)
+                trava(&self.enviados).insert(de.clone(), 0);
+                self.presenca(de, true);
+                self.descarregar();
+                if self.final_enviado.load(Ordering::SeqCst) {
+                    self.enviar_final(de, false);
+                }
+                None
+            }
             Ok(env) => {
                 let seq = env.seq;
                 let entrou = matches!(env.payload, Command::Join { .. } | Command::Watch { .. });
-                let assistindo = matches!(env.payload, Command::Watch { .. });
                 let r = {
                     let mut s = trava(&self.sessao);
                     if matches!(env.payload, Command::StartRecording) {
@@ -378,17 +429,21 @@ impl HostLan {
                         s.handle_envelope(&participante, env).map(|_| ())
                     }
                 };
-                trava(&self.enviados).entry(de.clone()).or_insert(0);
+                if entrou {
+                    // entrou (ou saiu e entrou de novo com o mesmo id): a sala vai inteira,
+                    // desde o primeiro evento; sem isso quem voltava ficava sem a sala
+                    trava(&self.enviados).insert(de.clone(), 0);
+                } else {
+                    trava(&self.enviados).entry(de.clone()).or_insert(0);
+                }
                 if r.is_ok() && entrou {
                     // a sala vai na hora; a cena só quando o participante pedir
                     // ("Baixar a cena", RF-LAN-14)
                     self.descarregar();
-                    if assistindo && self.final_enviado.load(Ordering::SeqCst) {
-                        // espectador que chega na estreia ou na nota recebe a cena dublada
-                        if let Ok(bytes) = fs::read(self.pacote.with_extension("final.dub")) {
-                            let _ =
-                                trava(&self.rede).send_file(de, FileId::new(ARQUIVO_FINAL), bytes);
-                        }
+                    if self.final_enviado.load(Ordering::SeqCst) {
+                        // quem chega na sala de espera ou na estreia recebe a cena dublada
+                        // inteira (ainda não tem a cena)
+                        self.enviar_final(de, true);
                     }
                 }
                 r.err().map(|rej| (seq, rej))
@@ -412,9 +467,32 @@ impl HostLan {
         }
     }
 
+    /// "Baixar a cena": manda o pacote da cena (sem gravações). Cada pedido usa um id de
+    /// arquivo próprio, para um pedido anterior que não terminou não travar o novo.
     fn enviar_pacote(&self, para: &PeerId) {
-        if let Ok(bytes) = fs::read(&self.pacote) {
-            let _ = trava(&self.rede).send_file(para, FileId::new(ARQUIVO_CENA), bytes);
+        if !self.pacote.is_file() {
+            if let Some(app) = self.app.upgrade() {
+                if let Ok(aberto) = app.salvar() {
+                    let _ = dubsim_project::exportar_pacote(
+                        &PathBuf::from(&aberto.pasta),
+                        &aberto.projeto,
+                        &self.pacote,
+                        false,
+                    );
+                }
+            }
+        }
+        let bytes = match fs::read(&self.pacote) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("[lan] pacote da cena indisponível: {e}");
+                return;
+            }
+        };
+        let n = self.pedidos_de_cena.fetch_add(1, Ordering::SeqCst) + 1;
+        let id = FileId::new(format!("{ARQUIVO_CENA}#{n}"));
+        if let Err(e) = trava(&self.rede).send_file(para, id, bytes) {
+            eprintln!("[lan] cena não enviada para {para}: {e}");
         }
     }
 
@@ -474,65 +552,90 @@ impl HostLan {
         );
     }
 
-    /// Revisão: manda a cena com todas as gravações para cada participante na rede e,
-    /// quando todos confirmarem (ou passado [`ESPERA_FINAL`]), toca a estreia para todos.
+    /// Revisão (sala de espera): monta a dublagem final e manda a cada participante na
+    /// rede. Quem já tem a cena recebe só as gravações; quem não tem, a cena inteira. Cada
+    /// confirmação vira `final_ready`; a estreia só toca quando o anfitrião clicar em
+    /// "Assistir vídeo final" (todos ao mesmo tempo, pelo `premiere_plays`).
     fn cuidar_da_estreia(&self) {
-        let estado = self.view().state;
-        if estado != dubsim_session::SessionState::Review {
-            if matches!(
-                estado,
-                dubsim_session::SessionState::CharacterSelection
-                    | dubsim_session::SessionState::Recording
-            ) {
-                // próxima rodada: a estreia volta a ser preparada
+        use dubsim_session::SessionState as S;
+        let v = self.view();
+        if v.state != S::Review {
+            if matches!(v.state, S::Lobby | S::CharacterSelection | S::Recording) {
+                // próxima rodada: a dublagem final volta a ser preparada
                 self.final_enviado.store(false, Ordering::SeqCst);
-                self.estreia_tocada.store(false, Ordering::SeqCst);
-                trava(&self.final_pendentes).clear();
             }
             return;
         }
-        if !self.final_enviado.swap(true, Ordering::SeqCst) {
-            let pares: Vec<PeerId> = {
-                let v = self.view();
-                trava(&self.enviados)
-                    .keys()
-                    .filter(|p| membro(&v, p))
-                    .cloned()
-                    .collect()
-            };
-            if let Some(bytes) = self.preparar_final() {
-                for par in &pares {
-                    if trava(&self.rede)
-                        .send_file(par, FileId::new(ARQUIVO_FINAL), bytes.clone())
-                        .is_ok()
-                    {
-                        trava(&self.final_pendentes).insert(par.clone());
-                    }
-                }
-            }
-            *trava(&self.final_desde) = Some(Instant::now());
+        if self.final_enviado.swap(true, Ordering::SeqCst) {
+            return;
         }
-        let pronto = trava(&self.final_pendentes).is_empty()
-            || trava(&self.final_desde).is_some_and(|t| t.elapsed() > ESPERA_FINAL);
-        if pronto && !self.estreia_tocada.swap(true, Ordering::SeqCst) {
-            let id = self.id_host();
-            let _ = trava(&self.sessao).handle(&id, Command::PlayPremiere);
+        if let Err(e) = self.preparar_final() {
+            eprintln!("[lan] dublagem final não pôde ser preparada: {e}");
+        }
+        // o anfitrião e os jogadores do PC dele já têm tudo
+        let id = self.id_host();
+        let mut aqui: Vec<ParticipantId> = trava(&self.locais).iter().cloned().collect();
+        aqui.push(id.clone());
+        for p in aqui {
+            let _ = trava(&self.sessao).handle(&id, Command::MarkFinalReady { participant: p });
+        }
+        let pares: Vec<PeerId> = trava(&self.enviados)
+            .keys()
+            .filter(|p| membro(&v, p))
+            .cloned()
+            .collect();
+        for par in pares {
+            self.enviar_final(&par, false);
         }
     }
 
-    /// Pacote final: a cena do anfitrião com todas as gravações (takes ativos).
-    fn preparar_final(&self) -> Option<Vec<u8>> {
-        let app = self.app.upgrade()?;
-        let aberto = app.salvar().ok()?;
-        let destino = self.pacote.with_extension("final.dub");
-        dubsim_project::exportar_pacote(
+    /// Dublagem final "só gravações" (o projeto com as vozes de todos), salva no disco.
+    fn preparar_final(&self) -> Resultado<()> {
+        let app = self.app.upgrade().ok_or("App encerrado.")?;
+        let aberto = app.salvar()?;
+        let _ = fs::remove_file(self.arquivo_final());
+        dubsim_project::exportar_gravacoes(
             &PathBuf::from(&aberto.pasta),
             &aberto.projeto,
-            &destino,
-            true,
+            &self.arquivo_gravacoes(),
         )
-        .ok()?;
-        fs::read(&destino).ok()
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Manda a dublagem final a um participante: só as gravações se ele tem a cena da sala
+    /// (`completo = false`), senão a cena inteira com as gravações.
+    fn enviar_final(&self, par: &PeerId, completo: bool) {
+        let v = self.view();
+        let id = ParticipantId::new(par.as_str());
+        let tem_cena = v.participants.iter().any(|p| p.id == id)
+            && v.scene_status.get(&id).is_none_or(|s| s.ready);
+        let (arquivo, nome) = if tem_cena && !completo {
+            (self.arquivo_gravacoes(), ARQUIVO_GRAVACOES)
+        } else {
+            let completo = self.arquivo_final();
+            if !completo.is_file() {
+                let Some(app) = self.app.upgrade() else {
+                    return;
+                };
+                let Ok(aberto) = app.salvar() else {
+                    return;
+                };
+                if let Err(e) = dubsim_project::exportar_pacote(
+                    &PathBuf::from(&aberto.pasta),
+                    &aberto.projeto,
+                    &completo,
+                    true,
+                ) {
+                    eprintln!("[lan] cena dublada não pôde ser preparada: {e}");
+                    return;
+                }
+            }
+            (completo, ARQUIVO_FINAL)
+        };
+        if let Ok(bytes) = fs::read(&arquivo) {
+            let _ = trava(&self.rede).send_file(par, FileId::new(nome), bytes);
+        }
     }
 
     /// Envia a cada participante os eventos que ele ainda não recebeu.
@@ -589,6 +692,8 @@ pub struct ClienteLan {
     cena_preparada: Mutex<Option<(String, String, u64)>>,
     /// Último progresso informado ao anfitrião (para não mandar a cada bloco).
     progresso_informado: Mutex<u8>,
+    /// Último progresso da dublagem final informado ao anfitrião.
+    progresso_final: Mutex<u8>,
     ultimo_estado: Mutex<Option<dubsim_session::SessionState>>,
 }
 
@@ -621,22 +726,28 @@ impl ClienteLan {
         nome: &str,
         espectador: bool,
     ) -> Resultado<Arc<Self>> {
+        // `espectador` fica por compatibilidade: todos entram sem personagem (assistindo)
+        let _ = espectador;
         let endereco = resolver_alvo(alvo)?;
-        let sufixo = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() % 1_000_000_007)
-            .unwrap_or_default();
-        let id = ParticipantId::new(format!("p{sufixo:x}"));
+        // id estável (perfil + este PC): quem cai e entra de novo volta para o mesmo lugar.
+        // Os perfis são locais ("perfil-1" existe em todo PC), por isso o id do PC entra junto.
+        let perfil = app
+            .perfil_atual()
+            .map(|p| p.id)
+            .unwrap_or_else(|_| "convidado".into());
+        let id = ParticipantId::new(format!("{perfil}-{}", app.id_maquina()));
         let rede = LanTransport::join(id.clone(), endereco).map_err(|e| {
             format!("Não foi possível conectar ao anfitrião em {endereco} ({e}). No PC de quem hospeda, use \"Liberar no Firewall\" na sala e tente de novo.")
         })?;
+        let id_texto = id.as_str().to_string();
         let pasta = app.pastas.dados.join("lan").join(id.as_str());
         fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
         let cliente = Arc::new(Self {
             app: Arc::downgrade(app),
             id,
             nome: nome.to_string(),
-            espectador,
+            // todo mundo entra assistindo (sem personagem) e dubla ao pegar um
+            espectador: false,
             rede: Mutex::new(rede),
             anfitriao: Mutex::new(None),
             sessao_id: Mutex::new(None),
@@ -649,9 +760,11 @@ impl ClienteLan {
                 endereco: endereco.ip().to_string(),
                 enderecos: vec![endereco.ip().to_string()],
                 porta: endereco.port(),
+                eu: Some(id_texto),
             },
             cena_preparada: Mutex::new(None),
             progresso_informado: Mutex::new(0),
+            progresso_final: Mutex::new(0),
             ultimo_estado: Mutex::new(None),
         });
         let c = cliente.clone();
@@ -663,10 +776,10 @@ impl ClienteLan {
         self.info.clone()
     }
 
-    /// Se este PC está assistindo agora (escolha no lobby ou entrada como espectador).
+    /// Se este PC só assiste nesta rodada (sem personagem).
     pub fn espectador(&self) -> bool {
         self.view()
-            .map(|v| v.spectators.iter().any(|x| x.id == self.id))
+            .map(|v| !v.assignments.values().any(|dono| dono == &self.id))
             .unwrap_or(self.espectador)
     }
 
@@ -692,6 +805,12 @@ impl ClienteLan {
     pub fn encerrar(&self) {
         let _ = self.enviar(Command::Leave);
         thread::sleep(Duration::from_millis(100));
+        self.parar.store(true, Ordering::SeqCst);
+    }
+
+    /// Testes: para sem avisar o anfitrião (como o app fechando de repente).
+    #[cfg(test)]
+    pub fn derrubar(&self) {
         self.parar.store(true, Ordering::SeqCst);
     }
 
@@ -737,7 +856,7 @@ impl ClienteLan {
                         received,
                         total,
                         ..
-                    } if file_id.as_str() == ARQUIVO_CENA => {
+                    } if file_id.as_str().starts_with(ARQUIVO_CENA) => {
                         let pct = (received * 100 / total.max(1)).min(99) as u8;
                         let mut ultimo = trava(&self.progresso_informado);
                         if pct >= ultimo.saturating_add(5) || (pct > 0 && *ultimo == 0) {
@@ -749,15 +868,48 @@ impl ClienteLan {
                             });
                         }
                     }
+                    TransportEvent::FileProgress {
+                        file_id,
+                        received,
+                        total,
+                        ..
+                    } if file_id.as_str() == ARQUIVO_GRAVACOES
+                        || file_id.as_str() == ARQUIVO_FINAL =>
+                    {
+                        // sala de espera: quanto do vídeo final já chegou aqui
+                        let pct = (received * 100 / total.max(1)).min(99) as u8;
+                        let mut ultimo = trava(&self.progresso_final);
+                        if pct >= ultimo.saturating_add(5) || pct < *ultimo {
+                            *ultimo = pct;
+                            drop(ultimo);
+                            let _ = self.enviar(Command::FinalProgress { progress: pct });
+                        }
+                    }
                     TransportEvent::FileReceived {
                         from,
                         file_id,
                         bytes,
                         ..
-                    } if file_id.as_str() == ARQUIVO_CENA => {
-                        if self.guardar_cena(&bytes).is_ok() {
-                            let _ = trava(&self.rede).acknowledge_file(&from, &file_id);
-                            mudou = true;
+                    } if file_id.as_str().starts_with(ARQUIVO_CENA) => {
+                        // confirma sempre: se não deu para guardar, o anfitrião não fica
+                        // reenviando e o jogador pode tentar de novo
+                        let _ = trava(&self.rede).acknowledge_file(&from, &file_id);
+                        match self.guardar_cena(&bytes) {
+                            Ok(()) => mudou = true,
+                            Err(e) => {
+                                *trava(&self.progresso_informado) = 0;
+                                let _ = self.enviar(Command::SceneStatus {
+                                    ready: false,
+                                    progress: 0,
+                                });
+                                if let Some(app) = self.app.upgrade() {
+                                    app.avisar_em(
+                                        Some("cena"),
+                                        "A cena não pôde ser guardada",
+                                        &format!("{e} Clique em \"Baixar a cena\" de novo."),
+                                    );
+                                }
+                            }
                         }
                     }
                     TransportEvent::FileReceived {
@@ -769,6 +921,28 @@ impl ClienteLan {
                         && self.abrir_pacote(&bytes, ARQUIVO_FINAL, "final").is_ok() =>
                     {
                         let _ = trava(&self.rede).acknowledge_file(&from, &file_id);
+                    }
+                    TransportEvent::FileReceived {
+                        from,
+                        file_id,
+                        bytes,
+                        ..
+                    } if file_id.as_str() == ARQUIVO_GRAVACOES => {
+                        match self.abrir_gravacoes(&bytes) {
+                            Ok(()) => {
+                                let _ = trava(&self.rede).acknowledge_file(&from, &file_id);
+                            }
+                            Err(e) => {
+                                // sem a cena aqui (ou de outra revisão): pede a cena inteira
+                                eprintln!("[lan] dublagem final por cima da cena: {e}");
+                                let _ = trava(&self.rede).acknowledge_file(&from, &file_id);
+                                let _ = trava(&self.rede).send(
+                                    &from,
+                                    serde_json::to_vec(&MensagemCliente::PedirFinalCompleto)
+                                        .expect("mensagem serializável"),
+                                );
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -810,6 +984,11 @@ impl ClienteLan {
                             protocol_version,
                         }
                     });
+                    // a foto vai para os amigos verem na sala e na sala de espera
+                    let foto = self.app.upgrade().and_then(|a| a.foto_do_perfil());
+                    if foto.is_some() {
+                        let _ = self.enviar(Command::SetAvatar { avatar: foto });
+                    }
                 }
                 false
             }
@@ -849,6 +1028,21 @@ impl ClienteLan {
         let host = trava(&self.anfitriao)
             .clone()
             .ok_or("Sem conexão com o anfitrião.")?;
+        // a mesma versão já está na biblioteca: não precisa baixar
+        if let (Some(app), Some(v)) = (self.app.upgrade(), self.view()) {
+            if let Some(pasta) = app.procurar_cena(v.script.scene.as_str(), &v.script.version) {
+                app.abrir_cena_para_rodada(&pasta, true)?;
+                *trava(&self.cena_preparada) = Some((
+                    v.script.scene.as_str().to_string(),
+                    v.script.version.clone(),
+                    v.applied_events,
+                ));
+                return self.enviar(Command::SceneStatus {
+                    ready: true,
+                    progress: 100,
+                });
+            }
+        }
         *trava(&self.progresso_informado) = 0;
         let _ = self.enviar(Command::SceneStatus {
             ready: false,
@@ -906,6 +1100,16 @@ impl ClienteLan {
             // próxima rodada: a cópia da cena volta a ser aberta sem os takes
             *trava(&self.cena_preparada) = None;
         }
+        if v.state == S::Recording {
+            // voltou à sala com a dublagem em andamento: abre a cena com as gravações que
+            // já estavam aqui e reenvia as que o anfitrião ainda não recebeu
+            if trava(&self.cena_preparada).is_none()
+                && v.assignments.values().any(|d| d == &self.id)
+            {
+                self.retomar_gravacao(v);
+            }
+            return;
+        }
         if !matches!(v.state, S::Lobby | S::CharacterSelection) {
             return;
         }
@@ -951,8 +1155,61 @@ impl ClienteLan {
         }
     }
 
+    /// Volta à gravação depois de cair: abre a cena da biblioteca sem apagar as gravações
+    /// feitas neste PC e manda ao anfitrião as que ele ainda não confirmou.
+    fn retomar_gravacao(&self, v: &SessionView) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let Some(pasta) = app.procurar_cena(v.script.scene.as_str(), &v.script.version) else {
+            return;
+        };
+        let Ok(aberto) = app.abrir_copia_lan(&pasta) else {
+            return;
+        };
+        *trava(&self.cena_preparada) = Some((
+            v.script.scene.as_str().to_string(),
+            v.script.version.clone(),
+            v.applied_events,
+        ));
+        let p = &aberto.projeto;
+        for take in p.takes.iter().filter(|t| t.participant == self.id) {
+            let no_host = format!("{}-{}", self.id, take.id);
+            if v.takes.iter().any(|t| t.take.as_str() == no_host) {
+                continue;
+            }
+            let (Some(linha), Some(fonte)) = (
+                p.lines.iter().find(|l| l.id == take.line),
+                p.sources.iter().find(|s| s.id == take.source),
+            ) else {
+                continue;
+            };
+            if let Ok(bytes) = fs::read(pasta.join(&fonte.file)) {
+                let _ = self.enviar_take(linha, take, bytes);
+            }
+        }
+    }
+
+    /// Dublagem final "só gravações": monta por cima da cena da sala que está neste PC.
+    fn abrir_gravacoes(&self, bytes: &[u8]) -> Resultado<()> {
+        *trava(&self.progresso_final) = 0;
+        let app = self.app.upgrade().ok_or("App encerrado.")?;
+        let v = self.view().ok_or("Sem sala.")?;
+        let base = app
+            .procurar_cena(v.script.scene.as_str(), &v.script.version)
+            .ok_or("A cena da sala não está neste PC.")?;
+        let arquivo = self.pasta.join(ARQUIVO_GRAVACOES);
+        gravar_duravel(&arquivo, bytes)?;
+        let destino = self.pasta.join("final");
+        let _ = fs::remove_dir_all(&destino);
+        dubsim_project::aplicar_gravacoes(&arquivo, &base, &destino).map_err(|e| e.to_string())?;
+        app.abrir_copia_lan(&destino)?;
+        Ok(())
+    }
+
     /// Guarda `bytes` como `arquivo`, importa em `pasta` e abre como cópia da sala.
     fn abrir_pacote(&self, bytes: &[u8], arquivo: &str, pasta: &str) -> Resultado<()> {
+        *trava(&self.progresso_final) = 0;
         let app = self.app.upgrade().ok_or("App encerrado.")?;
         let arquivo = self.pasta.join(arquivo);
         gravar_duravel(&arquivo, bytes)?;

@@ -1,6 +1,6 @@
 [package]
 name = "dubsim-domain"
-description = "Tipos puros do domínio do Simulador de Dublagem (cena, fala, personagem, take). Sem I/O."
+description = "Tipos puros do domínio do DUBSIM (cena, fala, personagem, take). Sem I/O."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

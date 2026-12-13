@@ -98,7 +98,8 @@ export function Editor() {
     const existe =
       (selecao.tipo === "clipe" && p.layers.some((l) => l.id === selecao.camada && l.clips.some((k) => k.id === selecao.clipe))) ||
       (selecao.tipo === "camada" && p.layers.some((l) => l.id === selecao.camada)) ||
-      (selecao.tipo === "fala" && p.lines.some((l) => l.id === selecao.fala));
+      (selecao.tipo === "fala" && p.lines.some((l) => l.id === selecao.fala)) ||
+      (selecao.tipo === "personagem" && p.characters.some((c) => c.id === selecao.personagem));
     if (!existe) {
       setSelecao(null);
       if (popup === "propriedades" && !intervalo) setPopup(null);
@@ -190,7 +191,12 @@ export function Editor() {
     let ok = false;
     if (selecao.tipo === "clipe") ok = await editar({ type: "delete_clip", layer: selecao.camada, clip: selecao.clipe });
     else if (selecao.tipo === "camada") ok = await editar({ type: "delete_layer", layer: selecao.camada });
-    else ok = await editar({ type: "delete_line", line: selecao.fala });
+    else if (selecao.tipo === "fala") ok = await editar({ type: "delete_line", line: selecao.fala });
+    else {
+      // faixa F: excluir personagem fica no popup "Personagens" (confirma as falas)
+      setPopup("personagem");
+      return;
+    }
     if (ok) {
       setSelecao(null);
       setPopup(null);
@@ -218,13 +224,20 @@ export function Editor() {
       if (!aberto) return;
       const p = aberto.projeto;
       if (alvo.tipo === "personagem") {
-        // faixa F: renomear e excluir ficam no popup "Personagens"
-        if (ferramenta === "editar" || ferramenta === "excluir") setPopup("personagem");
+        // faixa F: efeitos de voz do personagem (valem para as gravações das falas dele)
+        if (ferramenta === "efeito") {
+          setSelecao({ tipo: "personagem", personagem: alvo.personagem });
+          setPopup("propriedades");
+        }
+        // renomear e excluir ficam no popup "Personagens"
+        else if (ferramenta === "editar" || ferramenta === "excluir") setPopup("personagem");
         return;
       }
       const sel: Selecao = alvo;
       switch (ferramenta) {
         case "selecionar":
+          // clicar de novo numa fala já selecionada abre a edição (personagem e texto)
+          if (alvo.tipo === "fala" && selecao?.tipo === "fala" && selecao.fala === alvo.fala) setPopup("propriedades");
           setSelecao(sel);
           return;
         case "cortar":
@@ -241,8 +254,8 @@ export function Editor() {
         case "volume":
         case "efeito":
         case "editar":
-          if (alvo.tipo === "fala" && ferramenta !== "editar") {
-            avisar.aviso(tr("Só para áudio"), tr("Volume e efeitos valem para clipes e camadas de áudio; para a fala use Editar (P)."));
+          if (alvo.tipo === "fala" && ferramenta === "volume") {
+            avisar.aviso(tr("Só para áudio"), tr("O volume vale para clipes e camadas de áudio; na fala use Efeitos (E) ou Editar (P)."));
             return;
           }
           setSelecao(sel);
@@ -253,7 +266,7 @@ export function Editor() {
       }
       void p;
     },
-    [aberto, ferramenta, editar],
+    [aberto, ferramenta, editar, selecao],
   );
 
   // Ferramenta Fala: 1º clique = início, 2º = fim; as alças ajustam; Enter confirma.
@@ -487,7 +500,7 @@ export function Editor() {
   if (!aberto) {
     return (
       <div className="tela tela--vazia">
-        <header className="topo">
+        <header className="topo" data-tauri-drag-region>
           <BotaoVoltar rotulo={tr("Voltar ao início")} aoClicar={() => navegar({ nome: "inicio" })} />
           <span className="topo__titulo">{tr("Editor")}</span>
         </header>
@@ -508,8 +521,12 @@ export function Editor() {
         : selecao?.tipo === "camada"
           ? "Camada"
           : selecao?.tipo === "fala"
-            ? "Fala"
-            : "Propriedades";
+            ? ferramenta === "efeito"
+              ? "Efeitos desta fala"
+              : "Editar fala"
+            : selecao?.tipo === "personagem"
+              ? "Efeitos da faixa F"
+              : "Propriedades";
 
   return (
     <div className="tela tela--editor" style={{ ["--altura-faixas" as string]: `${alturaFaixas}px` }}>
@@ -534,7 +551,7 @@ export function Editor() {
             }}
           />
         )}
-        <span className="topo__espaco" />
+        <span className="topo__espaco" data-tauri-drag-region />
         <button type="button" className="icone-botao" aria-label={tr("Exportar")} title={tr("Exportar (.dub, MP4, WAV)")} onClick={() => setPopup("exportar")}>
           <Icone nome="baixar" tamanho={18} />
         </button>
@@ -662,7 +679,7 @@ export function Editor() {
       </div>
 
       <Modal
-        titulo={tituloPopup}
+        titulo={tr(tituloPopup)}
         aberto={popup === "propriedades" && selecao !== null}
         aoFechar={() => setPopup(null)}
       >

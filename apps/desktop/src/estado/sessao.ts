@@ -22,6 +22,8 @@ export const cmd = {
   /** no lobby: dublar (false) ou só assistir (true) */
   papel: (espectador: boolean): ComandoSessao => ({ type: "set_role", spectator: espectador }),
   novaRodada: (): ComandoSessao => ({ type: "new_round" }),
+  /** sala de espera: pronto para assistir à dublagem final */
+  prontoParaAssistir: (): ComandoSessao => ({ type: "ready_to_watch" }),
 };
 
 const excluidos = new Map<string, Set<string>>();
@@ -103,10 +105,14 @@ export async function pegarPersonagem(
 }
 
 
-/** Identifica este PC entre os participantes após entrar numa sala LAN. */
-export function participanteLocalLan(s: SessionView, perfil: Perfil | null, nome: string): JogadorLocal | null {
+/**
+ * Identifica este PC entre os participantes após entrar numa sala LAN. `eu` é o id que o
+ * núcleo deu a este PC na sala (os perfis são locais: dois PCs podem ter "perfil-1", então
+ * procurar pelo id do perfil confundiria o convidado com o anfitrião).
+ */
+export function participanteLocalLan(s: SessionView, eu: string | null | undefined, nome: string): JogadorLocal | null {
   const todos = [...s.participants, ...(s.spectators ?? [])];
-  const porId = perfil ? todos.find((p) => p.id === perfil.id) : undefined;
+  const porId = eu ? todos.find((p) => p.id === eu) : undefined;
   const p = porId ?? [...todos].reverse().find((x) => x.name === nome);
   return p ? { id: p.id, nome: p.name } : null;
 }

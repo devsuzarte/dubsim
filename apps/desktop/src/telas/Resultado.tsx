@@ -15,6 +15,7 @@ import { animarNumero, destacar, useEntradaEscalonada } from "../animacao/gancho
 import { BotaoVoltar } from "../componentes/Basicos";
 import { Icone } from "../componentes/Icone";
 import { PreviaVideo } from "../componentes/PreviaVideo";
+import { useSairDaSala } from "../componentes/SairDaSala";
 import type { ProgressoExportacao, ResultadoCena } from "../tipos/estudio";
 import { corDaClassificacao, corDoPersonagem, COR } from "../util/cores";
 import { tr } from "../i18n";
@@ -37,6 +38,7 @@ export function Resultado() {
   const app = useApp();
   const { nucleo, navegar, projeto, sessao, modo, locais, perfil, recarregarPerfil, definirSessao, definirModo } = app;
   const { rodar, erro, ocupado } = useAcao();
+  const { pedirSair, popup: popupSair } = useSairDaSala();
   const [r, setR] = useState<ResultadoCena | null>(null);
   const [exportacao, setExportacao] = useState<ProgressoExportacao | null>(null);
   const [tocando, setTocando] = useState(false);
@@ -188,15 +190,6 @@ export function Resultado() {
     navegar({ nome: "sala", aba: "amigos" });
   }
 
-  async function sairDaSala() {
-    await rodar(async () => {
-      await nucleo.sairSala();
-      return true;
-    });
-    definirSessao(null);
-    definirModo(null, []);
-    navegar({ nome: "inicio" });
-  }
 
   async function dublarDeNovo() {
     if (!p) return;
@@ -216,7 +209,7 @@ export function Resultado() {
         <button type="button" className="icone-botao icone-botao--play" aria-label={tocando ? tr("Pausar") : comAmigos ? tr("Assistir de novo para todos") : tr("Assistir de novo")} title={tocando ? tr("Pausar") : comAmigos ? tr("Assistir de novo (toca para todos)") : tr("Assistir de novo")} onClick={rever}>
           <Icone nome={tocando ? "pausar" : "tocar"} />
         </button>
-        <span className="topo__espaco" />
+        <span className="topo__espaco" data-tauri-drag-region />
         <button type="button" className="icone-botao" aria-label={maximizado ? tr("Sair da tela cheia") : tr("Maximizar vídeo")} title={maximizado ? tr("Sair da tela cheia (Esc)") : tr("Maximizar")} onClick={alternarMaximizado}>
           <Icone nome={maximizado ? "minimizar" : "maximizar"} />
         </button>
@@ -227,9 +220,9 @@ export function Resultado() {
   if (fase === "estreia") {
     return (
       <div className="tela tela--estreia" ref={raiz}>
-        <header className="topo">
+        <header className="topo" data-tauri-drag-region>
           <span className="topo__titulo">{p ? `${p.name} · ${tr("Estreia")}` : tr("Estreia")}</span>
-          <span className="topo__espaco" />
+          <span className="topo__espaco" data-tauri-drag-region />
         </header>
         <main className="estreia">
           <div className="estreia__video js-entrada">{video}</div>
@@ -261,10 +254,10 @@ export function Resultado() {
 
   return (
     <div className="tela tela--resultado" ref={raiz}>
-      <header className="topo">
+      <header className="topo" data-tauri-drag-region>
         {!emSala && <BotaoVoltar rotulo={tr("Voltar ao início")} aoClicar={() => navegar({ nome: "inicio" })} />}
         <span className="topo__titulo">{p ? `${p.name} · ${tr("Resultado")}` : tr("Resultado")}</span>
-        <span className="topo__espaco" />
+        <span className="topo__espaco" data-tauri-drag-region />
       </header>
 
       <main className="resultado">
@@ -368,7 +361,7 @@ export function Resultado() {
               {modo === "lan_host" && !souHost && sessao?.state === "results" && !souEspectador && (
                 <span className="texto-suave texto-mini">{tr("O anfitrião abre a próxima rodada; você volta para a sala junto.")}</span>
               )}
-              <button type="button" className="botao botao--fantasma botao--alto" onClick={() => void sairDaSala()} disabled={ocupado}>
+              <button type="button" className="botao botao--fantasma botao--alto" onClick={pedirSair} disabled={ocupado}>
                 {tr("Sair da sala")}</button>
             </>
           ) : (
@@ -381,6 +374,7 @@ export function Resultado() {
           )}
         </aside>
       </main>
+      {popupSair}
     </div>
   );
 }

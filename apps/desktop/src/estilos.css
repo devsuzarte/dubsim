@@ -1,5 +1,5 @@
 /*
- * Estilos do Simulador de Dublagem — design aprovado em 29/11/2026
+ * Estilos do DUBSIM — design aprovado em 29/11/2026
  * (https://claude.ai/artifact/VWU4MwR4hQMuaiiyBM2fm4, docs/03-design-interface.md §0).
  * RNF-WIN-09: unidades relativas (rem, %, ch) para acompanhar a escala do Windows.
  * Contraste: texto #F2F1EE e secundário #A3A7B3 sobre as superfícies passam de 4,5:1.
@@ -441,7 +441,7 @@ input[type="range"] {
 /* ------------------------------------------------------------ palco e telas */
 .palco {
   position: relative;
-  min-height: 100vh;
+  min-height: calc(100vh - var(--barra-janela, 0px));
 }
 .palco__saida {
   position: absolute;
@@ -458,7 +458,7 @@ input[type="range"] {
   z-index: 1;
 }
 .tela {
-  min-height: 100vh;
+  min-height: calc(100vh - var(--barra-janela, 0px));
   display: flex;
   flex-direction: column;
   background: transparent;
@@ -2006,7 +2006,7 @@ input[type="range"] {
 }
 .modal__caixa {
   width: 100%;
-  max-height: calc(100vh - 3rem);
+  max-height: calc(100vh - var(--barra-janela, 0px) - 3rem);
   overflow-y: auto;
   border-radius: var(--raio-g);
   background: var(--sup);
@@ -2227,7 +2227,7 @@ input[type="range"] {
 
 /* ------------------------------------------------------------ Editor (vídeo + faixas) */
 .tela--editor {
-  height: 100vh;
+  height: calc(100vh - var(--barra-janela, 0px));
   min-height: 0;
   overflow: hidden;
 }
@@ -2331,7 +2331,7 @@ input[type="range"] {
 
 /* ------------------------------------------------------------ Estúdio (só dublagem) */
 .tela--estudio {
-  height: 100vh;
+  height: calc(100vh - var(--barra-janela, 0px));
   min-height: 0;
   overflow: hidden;
 }
@@ -2415,6 +2415,33 @@ input[type="range"] {
 }
 .estudio__acoes--fim {
   justify-content: flex-end;
+}
+/* selo "FX": faixa F ou fala com efeitos de voz */
+.lt__fx {
+  margin-left: auto;
+  padding: 0 0.25rem;
+  border-radius: 0.25rem;
+  font-size: 0.5625rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  color: var(--fundo, #0b0c10);
+  background: var(--ciano);
+}
+.lt__fx--fala {
+  margin: 0 0.25rem 0 0;
+}
+/* volume de escuta do Estúdio (só o que o jogador ouve) */
+.volume-escuta {
+  color: var(--suave);
+}
+.volume-escuta__barra {
+  width: 6rem;
+  cursor: pointer;
+}
+.volume-escuta__valor {
+  min-width: 2.5rem;
+  text-align: right;
 }
 .botao--acao {
   min-height: 2.5rem;
@@ -2586,7 +2613,7 @@ input[type="range"] {
 
 /* ------------------------------------------------------------ Estreia (antes da nota) */
 .tela--estreia {
-  height: 100vh;
+  height: calc(100vh - var(--barra-janela, 0px));
   min-height: 0;
   overflow: hidden;
 }
@@ -3349,6 +3376,34 @@ input[type="range"] {
   background: color-mix(in srgb, var(--sup) 88%, transparent);
   backdrop-filter: blur(6px);
 }
+/* busca de cenas na biblioteca */
+.busca-cena {
+  flex: 1;
+  max-width: 18rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+  padding: 0 0.625rem;
+  min-height: 2.25rem;
+  border-radius: 0.625rem;
+  background: var(--sup2);
+  border: 1px solid var(--borda);
+  color: var(--suave);
+}
+.busca-cena:focus-within {
+  border-color: var(--laranja);
+}
+.busca-cena__campo {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--texto);
+  font: inherit;
+  font-size: 0.875rem;
+}
 .visoes {
   display: inline-flex;
   padding: 0.1875rem;
@@ -3996,4 +4051,606 @@ input[type="range"] {
 }
 .inicio2__acoes .perfil--grande .perfil__nome {
   max-width: none;
+}
+
+/* ---------- 01/12/2026: multijogador — sala centralizada, jogadores, sala de espera ---------- */
+.tela--centro {
+  justify-content: center;
+}
+.tela--centro > main {
+  flex: 0 0 auto;
+}
+.sala__codigo-linha {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.sala__copiar {
+  color: var(--suave);
+}
+.sala__copiar--ok,
+.sala__copiar--ok:not(:disabled):hover {
+  color: var(--sucesso);
+}
+
+/* microfone: separado dos participantes, medidor na largura toda */
+.sala__mic {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.125rem;
+}
+.sala__mic-titulo,
+.sala__grupo-titulo {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+}
+.sala__mic-jogador {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.sala__mic-jogador .selecao {
+  width: 100%;
+}
+.medidor--largo {
+  width: 100%;
+  height: 1.5rem;
+  gap: 3px;
+  align-items: stretch;
+}
+.medidor--largo .medidor__barra {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  height: 100%;
+  border-radius: 2px;
+}
+
+/* começar dublagem (anfitrião) + adicionar jogador neste PC */
+.sala__comecar {
+  display: flex;
+  align-items: stretch;
+  gap: 0.625rem;
+}
+.sala__comecar-botao {
+  flex: 1;
+}
+.sala__adicionar-botao {
+  flex: none;
+  width: 3.25rem;
+  min-height: 3.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  border: 1px solid var(--borda2);
+  background: var(--sup3);
+  color: var(--suave);
+  transition: background-color 0.15s, color 0.15s;
+}
+.sala__adicionar-botao:not(:disabled):hover {
+  background: var(--apagado);
+  color: var(--texto);
+}
+.sala__adicionar-botao:disabled {
+  opacity: 0.45;
+}
+
+/* participantes × espectadores */
+.sala__grupo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.sala__contagem {
+  margin-left: auto;
+  min-width: 1.5rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--sup3);
+  color: var(--suave);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.sala__vazio {
+  margin: 0;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.75rem;
+  border: 1px dashed var(--borda2);
+}
+.lista-jogadores {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+.jogador {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem 0.5rem 0.5rem;
+  border-radius: 0.875rem;
+  background: var(--sup);
+  border: 1px solid var(--borda);
+}
+.jogador--fora {
+  opacity: 0.55;
+}
+.jogador__foto-caixa {
+  position: relative;
+  flex: none;
+}
+.jogador__foto {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sup3);
+  color: var(--ciano);
+  font-weight: 700;
+  font-size: 0.8125rem;
+}
+.jogador__ponto {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 999px;
+  border: 2px solid var(--sup);
+  background: var(--suave);
+}
+.jogador__ponto--ok {
+  background: var(--sucesso);
+}
+.jogador__ponto--andamento {
+  background: var(--amarelo);
+}
+.jogador__ponto--falta {
+  background: var(--apagado);
+}
+.jogador__ponto--fora {
+  background: var(--erro);
+}
+.jogador__nome {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 0.9375rem;
+}
+.jogador__coroa {
+  flex: none;
+  display: inline-flex;
+  color: var(--amarelo);
+}
+
+/* cabeçalho do estúdio: fotos uma atrás da outra (terminou × dublando) */
+.pilha {
+  display: flex;
+  align-items: center;
+  padding-left: 0.5rem;
+}
+.pilha__item {
+  margin-left: -0.5rem;
+  border-radius: 999px;
+  padding: 2px;
+  background: var(--fundo);
+  box-shadow: 0 0 0 2px var(--laranja);
+  transition: box-shadow 0.25s;
+}
+.pilha__item--feito {
+  box-shadow: 0 0 0 2px var(--sucesso);
+}
+.pilha__item--fora {
+  opacity: 0.45;
+}
+.pilha__foto {
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sup3);
+  color: var(--texto);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+/* sala de espera */
+.espera {
+  width: 100%;
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 2.5rem 2rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2rem;
+  text-align: center;
+}
+.espera__topo {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.espera__cabeca {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.espera__titulo {
+  margin: 0;
+  font-family: var(--fonte-titulo);
+  font-size: clamp(1.75rem, 3.2vw, 2.5rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.espera__sub {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.espera__rostos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.75rem 2rem;
+}
+.rosto {
+  width: 7.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  opacity: 0.35;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+.rosto--ok {
+  opacity: 1;
+}
+.rosto--fora {
+  filter: grayscale(1);
+}
+.rosto__foto-caixa {
+  position: relative;
+}
+.rosto__foto {
+  width: 5rem;
+  height: 5rem;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sup3);
+  color: var(--ciano);
+  font-family: var(--fonte-titulo);
+  font-weight: 700;
+  font-size: 1.5rem;
+  box-shadow: 0 0 0 3px var(--borda2);
+}
+.rosto--ok .rosto__foto {
+  box-shadow: 0 0 0 3px var(--sucesso);
+}
+.rosto__selo,
+.rosto__coroa {
+  position: absolute;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--fundo);
+}
+.rosto__selo {
+  right: -2px;
+  bottom: -2px;
+  background: var(--sucesso);
+  color: var(--fundo);
+}
+.rosto__coroa {
+  left: -2px;
+  top: -2px;
+  background: var(--sup2);
+  color: var(--amarelo);
+}
+.rosto__nome {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.rosto__situacao {
+  color: var(--suave);
+}
+.espera__plateia {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+}
+.espera__acoes {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+}
+.espera__nota {
+  margin: -1rem 0 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rosto,
+  .pilha__item {
+    transition: none;
+  }
+}
+
+/* ---------- 01/12/2026 (noite): topo da sala na largura toda, microfone no cabeçalho ---------- */
+.sala > .sala__topo {
+  flex: 1 1 100%;
+}
+.botao-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ciano);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.botao-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sala__tentar {
+  margin-left: 0.625rem;
+}
+.selecao--mic-compacta {
+  max-width: 13rem;
+  height: 2rem;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 0.8125rem;
+  background-color: transparent;
+  border-color: transparent;
+}
+.selecao--mic-compacta:hover,
+.selecao--mic-compacta:focus-visible {
+  border-color: var(--borda2);
+}
+.inicio2__perfil-linha {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+.inicio2__perfil-linha .perfil--grande {
+  flex: 1;
+  min-width: 0;
+}
+/* sair do app: círculo cinza que fica vermelho no hover */
+.botao-sair-app {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--borda2);
+  background: var(--sup3);
+  color: var(--suave);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+.botao-sair-app:hover,
+.botao-sair-app:focus-visible {
+  background: #e5484d;
+  border-color: #e5484d;
+  color: #fff;
+}
+/* logo oficial: laranja, em círculo */
+.marca2__logo {
+  border-radius: 999px;
+}
+.perfil-edicao__linha {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.botao--perigo-sair {
+  background: #e5484d;
+  border-color: #e5484d;
+  color: #fff;
+}
+.botao--perigo-sair:hover {
+  background: #d13a40;
+  border-color: #d13a40;
+}
+
+/* barra própria da janela (sem a barra do sistema): arrasta a janela e leva minimizar e
+   maximizar no canto direito; fica numa camada acima das telas, empurrando-as para baixo */
+body.com-barra-janela {
+  --barra-janela: 2.25rem;
+}
+.barra-janela {
+  position: sticky;
+  top: 0;
+  z-index: 55;
+  height: var(--barra-janela);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 0.5rem;
+  background: var(--fundo);
+}
+.controles-janela {
+  display: flex;
+  gap: 0.25rem;
+}
+.controles-janela__botao {
+  width: 2rem;
+  height: 1.75rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--suave);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s, color 0.15s;
+}
+.controles-janela__botao:hover,
+.controles-janela__botao:focus-visible {
+  background: var(--sup3);
+  color: var(--texto);
+}
+.controles-janela__botao--fechar:hover,
+.controles-janela__botao--fechar:focus-visible {
+  background: #e5484d;
+  color: #fff;
+}
+
+/* "Baixar a cena": o progresso preenche o próprio botão */
+.botao-baixar {
+  position: relative;
+  overflow: hidden;
+  min-width: 11.5rem;
+  justify-content: center;
+}
+.botao-baixar--ativo,
+.botao-baixar--ativo:disabled {
+  opacity: 1;
+  cursor: progress;
+  background: color-mix(in srgb, var(--laranja) 35%, var(--sup2));
+}
+.botao-baixar--ativo::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--progresso, 0%);
+  background: var(--laranja);
+  transition: width 0.3s ease;
+}
+.botao-baixar__texto {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* sala de espera: etapa da sessão e progresso do vídeo final */
+.etapa {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  background: var(--sup2);
+  color: var(--suave);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.etapa__ponto {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--laranja);
+}
+.etapa--revisao .etapa__ponto {
+  background: var(--ciano);
+}
+.espera__progresso {
+  width: min(28rem, 100%);
+  margin: 0.5rem auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+/* popups: botões lado a lado */
+.modal .linha-botoes {
+  flex-wrap: nowrap;
+}
+.modal .linha-botoes .botao {
+  white-space: nowrap;
+}
+
+/* altura de cada faixa (13/12/2026): alça na borda de baixo da cabeça */
+.lt__cabeca {
+  position: relative;
+}
+.lt__alca-altura {
+  position: absolute;
+  left: 0.5rem;
+  right: 0.5rem;
+  bottom: -0.3125rem;
+  height: 0.5rem;
+  cursor: ns-resize;
+  z-index: 2;
+  border-radius: 999px;
+}
+.lt__alca-altura:hover,
+.lt__alca-altura:focus-visible {
+  background: color-mix(in srgb, var(--laranja) 55%, transparent);
+  outline: none;
+}
+
+/* Estúdio: escolher ouvir o original ou o instrumental (13/12/2026) */
+.alternancia--escuta .alternancia__opcao {
+  min-height: 2rem;
+  padding: 0 0.75rem;
+  font-size: 0.8125rem;
+}
+.alternancia__opcao:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Sistema: pasta onde as cenas e gravações são guardadas (13/12/2026) */
+.pasta-cenas {
+  margin-top: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.pasta-cenas__caminho {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--sup2);
+  border: 1px solid var(--borda);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* falas curtas continuam clicáveis (efeito/edição de uma fala só) */
+.clipe--fala {
+  min-width: 1.25rem;
+}
+.topo .alternancia--escuta {
+  flex: none;
+  background: var(--sup);
+  border-color: transparent;
 }

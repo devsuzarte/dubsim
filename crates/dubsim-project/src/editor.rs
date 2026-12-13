@@ -658,6 +658,8 @@ fn apply_edit(p: &mut Project, edit: Edit) -> Result<(), EditError> {
             p.lines.retain(|l| !falas.contains(&l.id));
             p.takes.retain(|t| !falas.contains(&t.line));
             p.active_takes.retain(|l, _| !falas.contains(l));
+            p.line_effects.retain(|l, _| !falas.contains(l));
+            p.character_effects.remove(&character);
             for l in &mut p.layers {
                 if matches!(&l.kind, LayerKind::Character { character: c } if c == &character) {
                     l.kind = LayerKind::Original;
@@ -680,8 +682,12 @@ fn apply_edit(p: &mut Project, edit: Edit) -> Result<(), EditError> {
             p.takes.retain(|t| t.line != line);
             p.active_takes.remove(&line);
             p.lines[li].end_ms = at_ms;
+            let nova = LineId::new(ids::next_line_id(p));
+            if let Some(fx) = p.line_effects.get(&line).cloned() {
+                p.line_effects.insert(nova.clone(), fx);
+            }
             p.lines.push(Line {
-                id: LineId::new(ids::next_line_id(p)),
+                id: nova,
                 character: l.character,
                 start_ms: at_ms,
                 end_ms: l.end_ms,
@@ -777,6 +783,7 @@ fn apply_edit(p: &mut Project, edit: Edit) -> Result<(), EditError> {
             p.takes.retain(|t| t.line != line);
             p.lines.remove(li);
             p.active_takes.remove(&line);
+            p.line_effects.remove(&line);
             for l in &mut p.layers {
                 for c in &mut l.clips {
                     if c.line.as_ref() == Some(&line) {
@@ -811,6 +818,22 @@ fn apply_edit(p: &mut Project, edit: Edit) -> Result<(), EditError> {
         Edit::SetTakeEffects { take, effects } => {
             let ti = take_index(p, &take)?;
             p.takes[ti].effects = effects;
+        }
+        Edit::SetCharacterEffects { character, effects } => {
+            character_index(p, &character)?;
+            if effects.efeitos.is_empty() {
+                p.character_effects.remove(&character);
+            } else {
+                p.character_effects.insert(character, effects);
+            }
+        }
+        Edit::SetLineEffects { line, effects } => {
+            line_index(p, &line)?;
+            if effects.efeitos.is_empty() {
+                p.line_effects.remove(&line);
+            } else {
+                p.line_effects.insert(line, effects);
+            }
         }
         Edit::SetActiveTake { line, take } => {
             line_index(p, &line)?;

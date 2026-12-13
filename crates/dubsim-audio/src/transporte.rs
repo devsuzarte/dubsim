@@ -24,6 +24,9 @@ pub struct Transporte {
     ancora: Option<Ancora>,
     /// Posição de onde a reprodução começou (evita o relógio "voltar" no primeiro buffer).
     inicio_ms: f64,
+    /// Volume de escuta (0 a 2; 1 = sem mudança). Só o que sai no fone: não entra no mix,
+    /// nos takes nem na exportação (pedido de 02/12/2026).
+    volume: f32,
 }
 
 impl Default for Transporte {
@@ -41,7 +44,21 @@ impl Transporte {
             ate: None,
             ancora: None,
             inicio_ms: 0.0,
+            volume: 1.0,
         }
+    }
+
+    /// Volume de escuta da saída (limitado a 0..=2).
+    pub fn definir_volume(&mut self, volume: f32) {
+        self.volume = if volume.is_finite() {
+            volume.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
+    }
+
+    pub fn volume(&self) -> f32 {
+        self.volume
     }
 
     /// Troca o mix (mantém a posição e o estado de reprodução).
@@ -168,7 +185,8 @@ impl Transporte {
             } else {
                 (0.0, 0.0)
             };
-            let (l, r) = (l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0));
+            let v = self.volume;
+            let (l, r) = ((l * v).clamp(-1.0, 1.0), (r * v).clamp(-1.0, 1.0));
             if canais == 1 {
                 quadro[0] = 0.5 * (l + r);
             } else {
@@ -276,5 +294,20 @@ mod testes {
         t.avancar(9_600.0);
         assert!(!t.tocando());
         assert_eq!(t.posicao_ms(0), 200.0);
+    }
+
+    #[test]
+    fn volume_de_escuta_muda_so_a_saida() {
+        let mut t = Transporte::new();
+        t.carregar(Arc::new(vec![0.5; 2 * 480]));
+        t.definir_volume(0.5);
+        t.tocar(0, None);
+        let mut saida = vec![0.0f32; 2 * 4];
+        t.preencher(&mut saida, 2, TAXA_PROJETO, 0, 0);
+        assert!(saida.iter().all(|&x| (x - 0.25).abs() < 1e-6));
+        t.definir_volume(f32::NAN);
+        assert_eq!(t.volume(), 1.0);
+        t.definir_volume(9.0);
+        assert_eq!(t.volume(), 2.0);
     }
 }

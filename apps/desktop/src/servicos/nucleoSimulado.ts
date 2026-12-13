@@ -39,7 +39,7 @@ export interface OpcoesSimulado {
   semRecentes?: boolean;
 }
 
-const PASTA_BASE = "/simulado/Documentos/Simulador de Dublagem";
+const PASTA_BASE = "/simulado/Documentos/DUBSIM";
 const PRE_ROLL_MS = 3000;
 const POS_ROLL_MS = 1000;
 
@@ -195,6 +195,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
   const depois = (ms: number, f: () => void) => setTimeout(f, Math.max(0, ms * escala));
   let contador = 0;
   const novoId = (prefixo: string) => `${prefixo}-${++contador}`;
+  const pastaCenas = { atual: PASTA_BASE, padrao: PASTA_BASE, anteriores: [] as string[] };
 
   let aparencia: unknown = null;
 
@@ -312,6 +313,18 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
   const mudarEstado = (s: SessionState) => {
     if (!sessao) return;
     sessao.view.state = s;
+    if (s === "review" && sessao.modo === "lan_host") {
+      // sala na rede: a dublagem final "chega" a todos; a estreia espera o anfitrião
+      sessao.view.final_ready = sessao.view.participants.map((p) => p.id);
+      const simulados = sessao.view.participants.filter((p) => p.id.endsWith("-simulado"));
+      const id = sessao.view.session_id;
+      depois(1200, () => {
+        if (!sessao || sessao.view.session_id !== id || sessao.view.state !== "review") return;
+        for (const p of simulados) if (!sessao.view.ready_to_watch.includes(p.id)) sessao.view.ready_to_watch.push(p.id);
+        emitirSessao();
+      });
+      return;
+    }
     if (s === "review" && sessao.view.premiere_plays === 0) {
       sessao.view.premiere_plays = 1; // estreia para todos (o núcleo real faz o mesmo)
       const simulados = sessao.view.participants.filter((p) => p.id.endsWith("-simulado"));
@@ -582,6 +595,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       case "delete_line":
         p.takes = p.takes.filter((t) => t.line !== e.line);
         delete p.active_takes[e.line];
+        if (p.line_effects) delete p.line_effects[e.line];
         p.lines = p.lines.filter((l) => l.id !== e.line);
         for (const c of p.layers) for (const k of c.clips) if (k.line === e.line) k.line = null;
         return;
@@ -603,6 +617,22 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       case "set_take_effects":
         takeDe(p, e.take).effects = e.effects;
         return;
+      case "set_character_effects": {
+        if (!p.characters.some((c) => c.id === e.character)) throw "Personagem não encontrado.";
+        const m = { ...(p.character_effects ?? {}) };
+        if (e.effects.efeitos.length > 0) m[e.character] = e.effects;
+        else delete m[e.character];
+        p.character_effects = m;
+        return;
+      }
+      case "set_line_effects": {
+        if (!p.lines.some((l) => l.id === e.line)) throw "Fala não encontrada.";
+        const m = { ...(p.line_effects ?? {}) };
+        if (e.effects.efeitos.length > 0) m[e.line] = e.effects;
+        else delete m[e.line];
+        p.line_effects = m;
+        return;
+      }
       case "set_active_take":
         takeDe(p, e.take);
         p.active_takes[e.line] = e.take;
@@ -639,14 +669,15 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     tentativas.set(g.fala.id, n);
     if (n > 1 && sessao) sessao.regravacoes++;
     const fonteId = novoId("take-audio");
-    const duracao = g.fala.end_ms - g.fala.start_ms + PRE_ROLL_MS + POS_ROLL_MS;
+    // o microfone só grava a janela da fala (pré-roll e pós-roll tocam sem gravar)
+    const duracao = g.fala.end_ms - g.fala.start_ms;
     const nota = notaSimulada(g.fala, n);
     const take: Take = {
       id: novoId("take"),
       line: g.fala.id,
       participant: g.participante,
       source: fonteId,
-      start_ms: Math.max(0, g.fala.start_ms - PRE_ROLL_MS),
+      start_ms: g.fala.start_ms,
       trim_in_ms: 0,
       duration_ms: duracao,
       gain_db: 0,
@@ -720,7 +751,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     const v = s.view;
     if (c.type === "join") {
       // jogador local a mais no mesmo PC (ou amigo pela rede) entra na sala
-      if (!["lobby", "character_selection"].includes(v.state)) throw "A sala não aceita novos jogadores agora.";
+      if (["consolidation", "closed"].includes(v.state)) throw "A sala não aceita novos jogadores agora.";
       if (v.participants.some((p) => p.id === participante)) throw `«${participante}» já está na sala.`;
       v.participants.push({ id: participante, name: String(c.name ?? participante) });
       emitirSessao();
@@ -794,7 +825,8 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         if (faltam.length)
           throw `A gravação não pode começar: falta atribuir ${faltam.map((x) => `«${x.name}»`).join(", ")} ou marcar como fora da sessão.`;
         if (Object.keys(v.assignments).length === 0) throw "A gravação não pode começar: nenhum personagem foi atribuído.";
-        const semCena = v.participants.filter((p) => v.scene_status[p.id] && !v.scene_status[p.id]!.ready);
+        const dubla = (id: string) => Object.values(v.assignments).includes(id);
+        const semCena = v.participants.filter((p) => dubla(p.id) && v.scene_status[p.id] && !v.scene_status[p.id]!.ready);
         if (semCena.length) throw `A gravação não pode começar: falta baixar a cena (${semCena.map((p) => p.name).join(", ")}).`;
         mudarEstado("recording");
         break;
@@ -804,7 +836,10 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         s.terminou.add(participante);
         // participantes simulados terminam junto
         for (const p of v.participants) if (p.id.endsWith("-simulado")) s.terminou.add(p.id);
-        if (v.participants.every((p) => s.terminou.has(p.id))) mudarEstado("review");
+        v.finished = [...s.terminou];
+        // só quem dubla (tem personagem) precisa terminar
+        if (v.participants.filter((p) => Object.values(v.assignments).includes(p.id)).every((p) => s.terminou.has(p.id)))
+          mudarEstado("review");
         break;
       case "end_recording":
         exigirHost();
@@ -833,6 +868,9 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         v.consolidation = null;
         v.premiere_plays = 0;
         v.ready_for_results = [];
+        v.final_ready = [];
+        v.final_progress = {};
+        v.ready_to_watch = [];
         v.suggestions = v.suggestions.filter((x) => !(x.scene === script.scene && x.version === script.version));
         for (const p of v.participants) {
           const tem = p.id === v.host || prontos.includes(p.id) || p.id.endsWith("-simulado");
@@ -862,6 +900,9 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         v.consolidation = null;
         v.premiere_plays = 0;
         v.ready_for_results = [];
+        v.final_ready = [];
+        v.final_progress = {};
+        v.ready_to_watch = [];
         s.terminou.clear();
         v.state = "character_selection";
         break;
@@ -879,16 +920,56 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         v.suggestions = [...v.suggestions.filter((x) => !(x.scene === ind.scene && x.version === ind.version)), ind];
         break;
       }
-      case "play_premiere":
+      case "play_premiere": {
         so("review", "results");
         v.premiere_plays += 1;
+        // sala na rede: os amigos simulados pedem a nota depois de assistir
+        const simulados = v.participants.filter((p) => p.id.endsWith("-simulado"));
+        if (s.modo === "lan_host" && v.state === "review" && simulados.length) {
+          const id = v.session_id;
+          depois(1500, () => {
+            if (!sessao || sessao.view.session_id !== id || sessao.view.state !== "review") return;
+            for (const p of simulados) if (!sessao.view.ready_for_results.includes(p.id)) sessao.view.ready_for_results.push(p.id);
+            if (sessao.view.participants.every((p) => sessao!.view.ready_for_results.includes(p.id))) sessao.view.state = "results";
+            emitirSessao();
+          });
+        }
         break;
+      }
       case "ready_for_results":
         so("review");
         if (v.ready_for_results.includes(participante)) throw "Você já pediu para ver o resultado.";
         v.ready_for_results.push(participante);
-        if (v.participants.every((p) => v.ready_for_results.includes(p.id))) mudarEstado("results");
+        if (v.participants.filter((p) => !v.offline.includes(p.id)).every((p) => v.ready_for_results.includes(p.id)))
+          mudarEstado("results");
         break;
+      case "ready_to_watch":
+        so("review");
+        if (!v.ready_to_watch.includes(participante)) v.ready_to_watch.push(participante);
+        // anfitrião simulado: começa a estreia quando todos estiverem prontos
+        if (v.host.endsWith("-simulado") && v.participants.every((p) => v.ready_to_watch.includes(p.id)))
+          depois(800, () => {
+            if (!sessao || sessao.view.state !== "review") return;
+            sessao.view.premiere_plays += 1;
+            emitirSessao();
+          });
+        break;
+      case "mark_final_ready":
+        exigirHost();
+        so("review");
+        if (!v.final_ready.includes(String(c.participant))) v.final_ready.push(String(c.participant));
+        break;
+      case "set_presence": {
+        exigirHost();
+        const alvo = String(c.participant);
+        v.offline = c.online ? v.offline.filter((x) => x !== alvo) : [...new Set([...v.offline, alvo])];
+        break;
+      }
+      case "set_avatar": {
+        const eu = v.participants.find((p) => p.id === participante);
+        if (eu) eu.avatar = (c.avatar as string | null | undefined) ?? null;
+        break;
+      }
       case "close":
         exigirHost();
         mudarEstado("closed");
@@ -958,6 +1039,10 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         script: roteiroDe(atual.projeto),
         scene_status: {},
         suggestions: [],
+        offline: [],
+        final_ready: [],
+          final_progress: {},
+        ready_to_watch: [],
       },
       modo: "lan_host",
       excluidos: new Set(),
@@ -965,7 +1050,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       regravacoes: 0,
       resultado: null,
     };
-    lan = { codigo, endereco: "192.0.2.10", enderecos: ["192.0.2.10"], porta: 47_820 };
+    lan = { codigo, endereco: "192.0.2.10", enderecos: ["192.0.2.10"], porta: 47_820, eu: perfilAtual.id };
     const vivo = () => sessao?.view.session_id === id;
     depois(1500, () => {
       if (!vivo()) return;
@@ -1153,10 +1238,16 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       if (!f) throw "Fala não encontrada.";
       tocar(f.start_ms, f.end_ms);
     },
+    async ouvirInstrumental(falaId) {
+      const f = exigirAberto().projeto.lines.find((l) => l.id === falaId);
+      if (!f) throw "Fala não encontrada.";
+      tocar(f.start_ms, f.end_ms);
+    },
     async ouvirTake(takeId) {
       const t = exigirAberto().projeto.takes.find((x) => x.id === takeId);
       if (!t) throw "Take não encontrado.";
-      tocar(t.start_ms, t.start_ms + t.duration_ms);
+      // com o pré-roll da gravação antes da voz
+      tocar(Math.max(0, t.start_ms - PRE_ROLL_MS), t.start_ms + t.duration_ms);
     },
 
     // ---- dispositivos
@@ -1167,8 +1258,16 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       if (!dispositivos.entradas.some((d) => d.id === entradaId)) throw "Microfone não encontrado.";
       entradaPorParticipante.set(participante, entradaId);
     },
+    async abrirEntrada(participante) {
+      const id = entradaPorParticipante.get(participante) ?? dispositivos.entradas.find((d) => d.padrao)?.id ?? dispositivos.entradas[0]?.id ?? null;
+      if (id) entradaPorParticipante.set(participante, id);
+      return id;
+    },
     async escolherSaida(saidaId) {
       if (!dispositivos.saidas.some((d) => d.id === saidaId)) throw "Saída de áudio não encontrada.";
+    },
+    async volumeSaida(volume) {
+      if (!Number.isFinite(volume)) throw "Volume inválido.";
     },
 
     // ---- sessão
@@ -1205,6 +1304,10 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           scene_status: {},
           suggestions: [],
           spectators: [],
+          offline: [],
+          final_ready: [],
+          final_progress: {},
+          ready_to_watch: [],
         },
         modo,
         excluidos: new Set(),
@@ -1215,7 +1318,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
       tentativas.clear();
       lan = null;
       if (modo === "lan_host") {
-        lan = { codigo: "SIMULA", endereco: "192.0.2.10", enderecos: ["192.0.2.10"], porta: 47_820 };
+        lan = { codigo: "SIMULA", endereco: "192.0.2.10", enderecos: ["192.0.2.10"], porta: 47_820, eu: jogadores[0]!.id };
         const id = sessao.view.session_id;
         depois(2000, () => {
           if (!sessao || sessao.view.session_id !== id || sessao.view.state === "closed") return;
@@ -1257,6 +1360,10 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
           scene_status: { [perfilAtual.id]: { ready: false, progress: 0 } },
           suggestions: [],
           spectators: [],
+          offline: [],
+          final_ready: [],
+          final_progress: {},
+          ready_to_watch: [],
         },
         modo: "lan_host",
         excluidos: new Set(),
@@ -1264,7 +1371,7 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
         regravacoes: 0,
         resultado: null,
       };
-      lan = { codigo: c, endereco: "192.0.2.10", enderecos: ["192.0.2.10"], porta: 47_820 };
+      lan = { codigo: c, endereco: "192.0.2.10", enderecos: ["192.0.2.10"], porta: 47_820, eu: perfilAtual.id };
       canal.projeto.emitir(aberto(atual));
       return clonar(sessao.view);
     },
@@ -1490,6 +1597,21 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     async escolherImagem() {
       return null; // o navegador não tem diálogo de arquivo aqui; a tela usa <input type=file>
     },
+    async escolherPastaDasCenas() {
+      return "D:/Dublagens";
+    },
+    async pastaDasCenas() {
+      return { ...pastaCenas, anteriores: [...pastaCenas.anteriores] };
+    },
+    async definirPastaDasCenas(pasta) {
+      const nova = pasta ?? PASTA_BASE;
+      if (nova !== pastaCenas.atual && pastaCenas.atual !== PASTA_BASE && !pastaCenas.anteriores.includes(pastaCenas.atual)) {
+        pastaCenas.anteriores.push(pastaCenas.atual);
+      }
+      pastaCenas.anteriores = pastaCenas.anteriores.filter((p) => p !== nova);
+      pastaCenas.atual = nova;
+      return { ...pastaCenas, anteriores: [...pastaCenas.anteriores] };
+    },
     async escolherPastaProjeto() {
       return `${PASTA_BASE}/demo-ponte`;
     },
@@ -1509,6 +1631,20 @@ export function criarNucleoSimulado(opcoes: OpcoesSimulado = {}): Nucleo {
     aoProjeto: (f) => canal.projeto.ouvir(f),
     aoExportacao: (f) => canal.exportacao.ouvir(f),
     aoDispositivos: (f) => canal.dispositivos.ouvir(f),
+    aoAviso: async () => () => undefined,
+    async salaRecente() {
+      return null;
+    },
+    async esquecerSalaRecente() {},
+    async sairDoApp() {
+      window.close();
+    },
+    async minimizarJanela() {},
+    async alternarMaximizarJanela() {},
+    async janelaMaximizada() {
+      return false;
+    },
+    aoRedimensionarJanela: async () => () => undefined,
   };
   return nucleo;
 }

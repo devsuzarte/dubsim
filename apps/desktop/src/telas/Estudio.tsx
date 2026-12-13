@@ -2,7 +2,9 @@
 // - aqui só se dubla: nada de edição, efeitos ou faixas da cena;
 // - vídeo em destaque, a fala embaixo, a barra de ações acima da faixa e, embaixo, só a
 //   faixa da fala que vai ser gravada (voz original como guia, com cursor sincronizado);
-// - a voz original toca por padrão durante o take; um botão liga e desliga o guia;
+// - a voz original toca por padrão durante o take; o jogador escolhe entre ouvir o
+//   "Original" (voz original, para cantar junto) ou o "Instrumental" (sem a voz original)
+//   ao ouvir o trecho e ao gravar (pedido de 13/12/2026; lembrado neste computador);
 // - progresso em porcentagem; nenhuma nota ou recompensa por take, só no Resultado;
 // - no multiplayer cada jogador dubla as falas dos seus personagens; no fim, os resultados
 //   são juntados quando todos terminarem (o núcleo de sessão consolida).
@@ -20,14 +22,42 @@ import { tr } from "../i18n";
 import { FormaDeOnda } from "../componentes/FormaDeOnda";
 import { Icone } from "../componentes/Icone";
 import { MedidorMic } from "../componentes/MedidorMic";
+import { PilhaDeDubladores } from "../componentes/Jogadores";
+import { SeletorMic } from "../componentes/SeletorMic";
+import { useSairDaSala } from "../componentes/SairDaSala";
+import { Modal } from "../componentes/Modal";
 import { PreviaVideo } from "../componentes/PreviaVideo";
 import type { EstadoGravacao } from "../tipos/estudio";
 import type { Fala, Projeto } from "../tipos/projeto";
 import { COR, corDoJogador, corDoPersonagem } from "../util/cores";
 
-/** Iguais ao núcleo (src-tauri/src/app.rs: PRE_ROLL_MS e POS_ROLL_MS). */
+/** Iguais ao núcleo (src-tauri/src/app.rs: PRE_ROLL_MS e POS_ROLL_MS). O pré-roll e o
+ * pós-roll tocam, mas o microfone só grava a janela da fala (revisão de 02/12/2026). */
 const PRE_ROLL_MS = 3000;
 const POS_ROLL_MS = 1000;
+
+/** Volume de escuta do Estúdio (0 a 200%): só o que o jogador ouve; não muda o take nem
+ * a exportação (pedido de 02/12/2026). Lembrado neste computador. */
+const CHAVE_VOLUME = "dubsim.estudio.volumeEscuta";
+function volumeGuardado(): number {
+  try {
+    const v = Number(localStorage.getItem(CHAVE_VOLUME));
+    return Number.isFinite(v) && v >= 0 && v <= 2 && localStorage.getItem(CHAVE_VOLUME) !== null ? v : 1;
+  } catch {
+    return 1;
+  }
+}
+
+/** O que o jogador ouve no "Ouvir trecho" e durante a gravação. */
+type Escuta = "original" | "instrumental";
+const CHAVE_ESCUTA = "dubsim.estudio.escuta";
+function escutaGuardada(): Escuta {
+  try {
+    return localStorage.getItem(CHAVE_ESCUTA) === "instrumental" ? "instrumental" : "original";
+  } catch {
+    return "original";
+  }
+}
 
 interface Trecho {
   chave: string;
@@ -105,9 +135,23 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
     return (minhas.find((f) => !p?.active_takes[f.id]) ?? minhas[0])?.id ?? null;
   });
   const [estado, setEstado] = useState<EstadoGravacao | null>(null);
-  const [guia, setGuia] = useState(true);
+  const [escutaEscolhida, setEscuta] = useState<Escuta>(escutaGuardada);
+  // sem camadas além do A0 não há instrumental para ouvir
+  const temInstrumental = !!p?.layers.some((l) => l.kind.type !== "original" && l.clips.length > 0);
+  const escuta: Escuta = temInstrumental ? escutaEscolhida : "original";
+  const guia = escuta === "original";
+  const escolherEscuta = (e: Escuta) => {
+    setEscuta(e);
+    try {
+      localStorage.setItem(CHAVE_ESCUTA, e);
+    } catch {
+      // sem armazenamento: vale só nesta sessão
+    }
+  };
   const [tocando, setTocando] = useState(false);
   const [aguardando, setAguardando] = useState(false);
+  const [confirmarConcluir, setConfirmarConcluir] = useState(false);
+  const [volume, setVolume] = useState(volumeGuardado);
   const tentativa = useRef<{ participante: string; resolvido: boolean; parando: boolean } | null>(null);
   const cursorRef = useRef<HTMLDivElement | null>(null);
   const contagemRef = useRef<HTMLDivElement | null>(null);
@@ -145,15 +189,31 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
     );
   }, [p, takeAtivo, janelaA, janelaB]);
 
+  // volume de escuta: vale enquanto o Estúdio está aberto; ao sair, a saída volta ao normal
+  useEffect(() => {
+    void nucleo.volumeSaida(volume).catch(() => undefined);
+    try {
+      localStorage.setItem(CHAVE_VOLUME, String(volume));
+    } catch {
+      /* sem armazenamento: só não lembra */
+    }
+  }, [volume, nucleo]);
+  useEffect(() => () => void nucleo.volumeSaida(1).catch(() => undefined), [nucleo]);
+
   useEffect(() => {
     pausarEventos(ocupado);
   }, [ocupado, pausarEventos]);
   useEffect(() => () => pausarEventos(false), [pausarEventos]);
 
-  // Estreia quando todos concluírem (ou o anfitrião encerrar): a cena toca para todos.
+  // Estreia quando todos concluírem (ou o anfitrião encerrar): a cena toca para todos. Na
+  // sala da rede, antes da estreia todos passam pela sala de espera.
+  const naRede = modo === "lan_host";
+  const { pedirSair, popup: popupSair } = useSairDaSala();
   useEffect(() => {
-    if (sessao?.state === "review" || sessao?.state === "results") navegar({ nome: "resultado" });
-  }, [sessao?.state, navegar]);
+    const st = sessao?.state;
+    if (naRede && st === "review" && (sessao?.premiere_plays ?? 0) === 0) navegar({ nome: "espera" });
+    else if (st === "review" || st === "results") navegar({ nome: "resultado" });
+  }, [sessao?.state, sessao?.premiere_plays, naRede, navegar]);
 
   // cursor da faixa: posição estimada a cada quadro de tela (sincronia, sem re-render)
   useQuadroDoRelogio(nucleo, (ms, t) => {
@@ -172,6 +232,11 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
       setEstado(e);
       if (e.fase === "erro" && e.mensagem) avisar.falha(e.mensagem, tr("A gravação falhou"));
       const t = tentativa.current;
+      // parada ainda na contagem: nada foi gravado, sem aviso de erro
+      if (e.fase === "cancelada" && t && !t.resolvido) {
+        t.resolvido = true;
+        nucleo.pararGravacao(e.participante).catch(() => undefined);
+      }
       // fim automático no pós-roll: busca o take (sem mostrar nota, RF-EXP-05 revisto)
       if (e.fase === "concluida" && t && !t.resolvido && !t.parando) {
         t.resolvido = true;
@@ -240,8 +305,10 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
     if (!t) return;
     t.parando = true;
     t.resolvido = true;
-    await rodar(() => nucleo.pararGravacao(t.participante));
-  }, [nucleo, rodar]);
+    // parar na contagem não é erro: o microfone ainda não tinha começado
+    if (fase === "contagem") await nucleo.pararGravacao(t.participante).catch(() => undefined);
+    else await rodar(() => nucleo.pararGravacao(t.participante));
+  }, [nucleo, rodar, fase]);
 
   const gravar = useCallback(async () => {
     if (!fala || !sessao || !p) return;
@@ -269,7 +336,7 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
   function ouvirTrecho() {
     if (!fala) return;
     if (tocando) void rodar(() => nucleo.pausar());
-    else void rodar(() => nucleo.ouvirOriginal(fala.id));
+    else void rodar(() => (guia ? nucleo.ouvirOriginal(fala.id) : nucleo.ouvirInstrumental(fala.id)));
   }
 
   function ouvirMinha() {
@@ -296,7 +363,8 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
       }
     }
     definirSessao(s);
-    if (s.state === "review" || s.state === "results") navegar({ nome: "resultado" });
+    if (naRede) navegar({ nome: "espera" });
+    else if (s.state === "review" || s.state === "results") navegar({ nome: "resultado" });
     else setAguardando(true);
   }
 
@@ -331,7 +399,7 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
   if (!aberto || !p || !sessao || !modo) {
     return (
       <div className="tela tela--vazia">
-        <header className="topo">
+        <header className="topo" data-tauri-drag-region>
           <BotaoVoltar rotulo={tr("Voltar ao início")} aoClicar={() => navegar({ nome: "inicio" })} />
           <span className="topo__titulo">{tr("Estúdio")}</span>
         </header>
@@ -351,14 +419,61 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
 
   return (
     <div className="tela tela--estudio">
-      <header className="topo topo--estudio">
-        <BotaoVoltar rotulo={tr("Voltar ao início")} aoClicar={() => navegar({ nome: "inicio" })} />
+      <header className="topo topo--estudio" data-tauri-drag-region>
+        <BotaoVoltar
+          rotulo={naRede ? tr("Sair da sala") : tr("Voltar ao início")}
+          aoClicar={() => (naRede ? pedirSair() : navegar({ nome: "inicio" }))}
+        />
         <span className="topo__titulo">{p.name}</span>
-        <span className="topo__espaco" />
-        <div className="caixa-mic" aria-label={tr("Microfone")}>
+        <span className="topo__espaco" data-tauri-drag-region />
+        <div className="caixa-mic" role="group" aria-label={tr("Microfone")}>
           <Icone nome="microfone" tamanho={16} />
+          <SeletorMic participante={donoLocal?.id ?? locais[0]?.id ?? null} compacto desativado={ocupado} rotulo={tr("Trocar o microfone")} />
           <MedidorMic participante={donoLocal?.id ?? locais[0]?.id ?? null} compacto />
         </div>
+        <div className="alternancia alternancia--escuta" role="radiogroup" aria-label={tr("O que ouvir no trecho e na gravação")}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={escuta === "original"}
+            className="alternancia__opcao"
+            title={tr("Áudio original: a voz original toca para você cantar junto (use fones de ouvido)")}
+            onClick={() => escolherEscuta("original")}
+            disabled={ocupado}
+          >
+            <Icone nome="fones" tamanho={15} /> {tr("Original")}
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={escuta === "instrumental"}
+            className="alternancia__opcao"
+            title={temInstrumental ? tr("Instrumental: só a música e os efeitos, sem a voz original") : tr("Esta cena não tem instrumental (adicione uma faixa A1 no editor)")}
+            onClick={() => escolherEscuta("instrumental")}
+            disabled={ocupado || !temInstrumental}
+          >
+            <Icone nome="musica" tamanho={15} /> {tr("Instrumental")}
+          </button>
+        </div>
+        <label className="caixa-mic volume-escuta" title={`${tr("Volume do que você ouve (não muda a gravação)")} · ${Math.round(volume * 100)}%`}>
+          <Icone nome={volume === 0 ? "sem-volume" : "volume"} tamanho={16} />
+          <input
+            type="range"
+            className="volume-escuta__barra"
+            min={0}
+            max={2}
+            step={0.05}
+            value={volume}
+            onChange={(e) => setVolume(Number(e.target.value))}
+            onDoubleClick={() => setVolume(1)}
+            aria-label={tr("Volume de escuta")}
+            aria-valuetext={`${Math.round(volume * 100)}%`}
+          />
+          <span className="volume-escuta__valor mono texto-mini" aria-hidden="true">
+            {Math.round(volume * 100)}%
+          </span>
+        </label>
+        {naRede && <PilhaDeDubladores sessao={sessao} />}
       </header>
 
       <main className="estudio">
@@ -410,7 +525,7 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
             <button type="button" className="icone-botao" aria-label={tr("Fala anterior")} title={tr("Fala anterior (←)")} onClick={() => irPara(indice - 1)} disabled={indice <= 0 || ocupado}>
               <Icone nome="anterior" />
             </button>
-            <button type="button" className="botao botao--contorno botao--acao" onClick={ouvirTrecho} disabled={!fala || ocupado} title={tr("Ouvir o trecho original (O)")}>
+            <button type="button" className="botao botao--contorno botao--acao" onClick={ouvirTrecho} disabled={!fala || ocupado} title={guia ? tr("Ouvir o trecho com a voz original (O)") : tr("Ouvir o trecho só com o instrumental (O)")}>
               <Icone nome="ouvir" tamanho={16} /> {" "}{tr("Ouvir trecho")}</button>
             <button
               type="button"
@@ -431,21 +546,10 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
           </div>
 
           <div className="estudio__acoes estudio__acoes--fim">
-            <button
-              type="button"
-              className={`icone-botao${guia ? " icone-botao--ativo" : ""}`}
-              aria-pressed={guia}
-              aria-label={guia ? tr("Voz original durante a gravação: ligada") : tr("Voz original durante a gravação: desligada")}
-              title={guia ? tr("Voz original ligada (use fones de ouvido)") : tr("Voz original desligada")}
-              onClick={() => setGuia((g) => !g)}
-              disabled={ocupado}
-            >
-              <Icone nome={guia ? "fones" : "sem-volume"} />
-            </button>
             <button type="button" className="botao botao--contorno botao--acao" onClick={assistir} disabled={ocupado}>
               <Icone nome={tocando ? "pausar" : "tocar"} tamanho={16} /> {tocando ? tr("Pausar") : tr("Assistir")}
             </button>
-            <button type="button" className="botao botao--claro botao--acao" onClick={concluir} disabled={ocupado || aguardando}>
+            <button type="button" className="botao botao--claro botao--acao" onClick={() => setConfirmarConcluir(true)} disabled={ocupado || aguardando}>
               <Icone nome="feito" tamanho={16} /> {" "}{tr("Concluir")}</button>
           </div>
         </div>
@@ -470,7 +574,7 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
           )}
           <div className="faixa-fala__cursor" ref={cursorRef} aria-hidden="true" />
           <span className="faixa-fala__legenda texto-mini">
-            {guia ? tr("Voz original") : tr("Voz original (muda na gravação)")}
+            {guia ? tr("Voz original") : tr("Voz original (você ouve só o instrumental)")}
             {takeAtivo ? tr(" · sua gravação em azul") : ""}
           </span>
         </section>
@@ -478,6 +582,32 @@ export function Estudio({ falaInicial }: { falaInicial?: string }) {
         <div className="estudio__avisos">
         </div>
       </main>
+
+      {popupSair}
+
+      <Modal titulo={tr("Concluir a dublagem?")} aberto={confirmarConcluir} aoFechar={() => setConfirmarConcluir(false)} largura="estreita">
+        <p className="texto-suave">{tr("Você tem certeza que deseja finalizar todas as gravações?")}</p>
+        {feitas < minhas.length && (
+          <p className="aviso-leve texto-pequeno">
+            {tr("Faltam {n} falas. As que ficarem sem gravação usam a voz original.", { n: minhas.length - feitas })}
+          </p>
+        )}
+        <div className="linha-botoes linha-botoes--fim">
+          <button type="button" className="botao botao--fantasma" onClick={() => setConfirmarConcluir(false)}>
+            {tr("Continuar gravando")}
+          </button>
+          <button
+            type="button"
+            className="botao botao--laranja"
+            onClick={() => {
+              setConfirmarConcluir(false);
+              void concluir();
+            }}
+          >
+            <Icone nome="feito" tamanho={16} /> {tr("Finalizar gravações")}
+          </button>
+        </div>
+      </Modal>
 
       {aguardando && sessao.state !== "results" && (
         <div className="modal" role="status">

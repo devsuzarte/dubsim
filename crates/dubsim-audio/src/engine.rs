@@ -362,6 +362,16 @@ impl AudioEngine {
         travar(&self.comum.transporte).tocar(from_ms, until_ms);
     }
 
+    /// Volume de escuta (0 a 2; 1 = normal): só o que sai no fone ou alto-falante. Não
+    /// muda o mix, os takes nem a exportação.
+    pub fn set_output_volume(&self, volume: f32) {
+        travar(&self.comum.transporte).definir_volume(volume);
+    }
+
+    pub fn output_volume(&self) -> f32 {
+        travar(&self.comum.transporte).volume()
+    }
+
     pub fn pause(&self) {
         let agora = self.comum.agora_ns();
         travar(&self.comum.transporte).pausar(agora);

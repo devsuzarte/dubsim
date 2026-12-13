@@ -32,12 +32,12 @@ pub enum PersistError {
         source: io::Error,
     },
     #[error(
-        "O arquivo «{}» está corrompido ou não é um projeto do Simulador de Dublagem ({detail}).",
+        "O arquivo «{}» está corrompido ou não é um projeto do DUBSIM ({detail}).",
         path.display()
     )]
     Corrupt { path: PathBuf, detail: String },
     #[error(
-        "Este projeto foi salvo por uma versão mais nova do Simulador de Dublagem (formato {found}; esta versão abre até o formato {supported}). Atualize o aplicativo para abri-lo. O arquivo não foi alterado."
+        "Este projeto foi salvo por uma versão mais nova do DUBSIM (formato {found}; esta versão abre até o formato {supported}). Atualize o aplicativo para abri-lo. O arquivo não foi alterado."
     )]
     FutureVersion { found: u64, supported: u32 },
     #[error("O arquivo «{}» usa um formato de projeto desconhecido ({found}).", path.display())]

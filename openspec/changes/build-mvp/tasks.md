@@ -98,3 +98,12 @@
 - [x] 13.4 "Entrar em sala" em popup no início; sala sem cabeçalho, com capa da cena; capa vai no pacote; verificar com Vitest e `rf_prj_14_a_capa_escolhida_vai_no_pacote` (RF-LAN-17, RF-PRJ-14)
 - [x] 13.5 Corrigir o interruptor "Usar a aparência do sistema" (classe em conflito com a do editor)
 
+## 14. Rodada de 13/12/2026: falas, efeitos, escuta, janela e pasta das cenas
+
+- [x] 14.1 Altura de cada faixa ajustável (borda de baixo do nome, duplo clique volta ao padrão); verificar com Vitest (RF-EDT-23)
+- [x] 14.2 Editar personagem (inclusive novo) e texto da fala depois de criada; verificar com Vitest (RF-EDT-23)
+- [x] 14.3 Efeitos (E) numa fala abre só os efeitos daquela fala; falas curtas clicáveis; verificar com Vitest (RF-EDT-24)
+- [x] 14.4 Estúdio: escolher Original ou Instrumental no "Ouvir trecho" e na gravação; verificar com `rf_dub_14_*` e Vitest (RF-DUB-14)
+- [x] 14.5 Botão Fechar (X) na barra da janela; sem o botão "Sair" ao lado do perfil; verificar com Vitest
+- [x] 14.6 Pasta das cenas configurável (outra pasta ou disco); verificar com `rf_prj_15_*` e Vitest (RF-PRJ-15)
+- [ ] 14.7 (Windows) conferir a olho: fechar pelo X, gravar em outro disco, ouvir o instrumental

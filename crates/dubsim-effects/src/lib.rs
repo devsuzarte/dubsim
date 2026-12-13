@@ -1,4 +1,4 @@
-//! Efeitos de voz nativos do Simulador de Dublagem, promovidos do protótipo V5 (ADR-0010, ADR-0011 §7).
+//! Efeitos de voz nativos do DUBSIM, promovidos do protótipo V5 (ADR-0010, ADR-0011 §7).
 //!
 //! - [`compressor`]: compressor feed-forward no domínio logarítmico.
 //! - [`reverb`]: reverb tipo Schroeder/Freeverb (8 combs com passa-baixas + 4 all-pass).

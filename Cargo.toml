@@ -56,3 +56,15 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.rustfft]
 opt-level = 3
+# Rede: o SHA-256 e a cópia dos pedaços de um pacote .dub de centenas de MB levavam dezenas de
+# segundos sem otimização (no `tauri dev`), e "Baixar a cena" parecia não fazer nada.
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.dubsim-transport]
+opt-level = 3
+[profile.dev.package.dubsim-net]
+opt-level = 3
+[profile.dev.package.zip]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3

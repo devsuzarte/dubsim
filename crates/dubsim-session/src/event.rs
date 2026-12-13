@@ -150,6 +150,29 @@ pub enum Event {
     SceneSuggested {
         suggestion: crate::SceneSuggestion,
     },
+    /// O participante caiu (`online: false`) ou voltou.
+    PresenceChanged {
+        participant: ParticipantId,
+        online: bool,
+    },
+    /// O participante já tem a dublagem final.
+    FinalReady {
+        participant: ParticipantId,
+    },
+    /// Quanto da dublagem final já chegou no PC do participante (0 a 99).
+    FinalProgressChanged {
+        participant: ParticipantId,
+        progress: u8,
+    },
+    /// O participante está pronto para assistir (sala de espera).
+    ParticipantReadyToWatch {
+        participant: ParticipantId,
+    },
+    /// Foto do participante (data URL) ou sem foto.
+    AvatarChanged {
+        participant: ParticipantId,
+        avatar: Option<String>,
+    },
 }
 
 impl Event {
@@ -176,6 +199,11 @@ impl Event {
             Event::SceneChanged { .. } => "scene_changed",
             Event::RoundRestarted => "round_restarted",
             Event::SceneSuggested { .. } => "scene_suggested",
+            Event::PresenceChanged { .. } => "presence_changed",
+            Event::FinalReady { .. } => "final_ready",
+            Event::FinalProgressChanged { .. } => "final_progress_changed",
+            Event::ParticipantReadyToWatch { .. } => "participant_ready_to_watch",
+            Event::AvatarChanged { .. } => "avatar_changed",
         }
     }
 }

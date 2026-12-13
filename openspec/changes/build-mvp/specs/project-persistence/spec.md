@@ -58,3 +58,9 @@ Cada cena da biblioteca SHALL ter uma capa: a imagem escolhida pelo usuário (PN
 - **WHEN** a cena tem uma capa escolhida e o usuário aciona "Usar o primeiro quadro do vídeo"
 - **THEN** a capa volta a ser o primeiro quadro
 
+### Requirement: RF-PRJ-15 Pasta das cenas configurável
+Em Perfil e aparência > Sistema, o usuário SHALL poder escolher outra pasta ou outro disco para as próximas cenas e gravações, e voltar à pasta padrão (Documentos\DUBSIM). A pasta MUST ser absoluta e gravável. As cenas já criadas ficam onde estão e continuam na biblioteca.
+
+#### Scenario: Gravar em outro disco
+- **WHEN** o usuário escolhe `E:\Dublagens` e importa um vídeo
+- **THEN** a cena nova e os takes dela ficam em `E:\Dublagens`, e as cenas antigas continuam na biblioteca

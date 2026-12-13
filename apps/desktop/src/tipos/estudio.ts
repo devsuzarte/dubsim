@@ -25,7 +25,8 @@ export interface NivelEntrada {
   pico_db: number;
 }
 
-export type FaseGravacao = "contagem" | "gravando" | "concluida" | "erro";
+/** "cancelada": parada no pré-roll, antes de o microfone começar a gravar. */
+export type FaseGravacao = "contagem" | "gravando" | "concluida" | "cancelada" | "erro";
 
 export interface EstadoGravacao {
   participante: string;
@@ -55,6 +56,8 @@ export interface InfoSalaLan {
   /** todos os endereços que os amigos podem tentar */
   enderecos: string[];
   porta: number;
+  /** id deste PC na sala (os perfis são locais: dois PCs podem ter o mesmo id de perfil) */
+  eu?: string | null;
 }
 
 export interface ResultadoFala {

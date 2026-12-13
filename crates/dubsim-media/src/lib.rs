@@ -55,7 +55,7 @@ pub struct AudioInfo {
 #[derive(Debug, thiserror::Error)]
 pub enum MediaError {
     #[error(
-        "FFmpeg não encontrado. Reinstale o Simulador de Dublagem ou defina a variável \
+        "FFmpeg não encontrado. Reinstale o DUBSIM ou defina a variável \
          DUBSIM_FFMPEG com o caminho do ffmpeg"
     )]
     FfmpegNaoEncontrado,

@@ -26,9 +26,11 @@ fn scripted_commands() -> Vec<(&'static str, Command)> {
         (HOST, take("f2", "t2", BETO, 2)),
         (HOST, take("f2", "t3", BETO, 3)),
         (ANA, Command::FinishRecording),
+        // o host não dubla: com Beto fora, todos os dubladores terminaram e a sessão
+        // consolida; os dois comandos seguintes são recusados pelo estado
         (BETO, Command::Leave),
-        (HOST, claim("piloto")),
-        (HOST, Command::FinishRecording),
+        (HOST, claim("piloto")),          // recusado: estado
+        (HOST, Command::FinishRecording), // recusado: estado
         (HOST, Command::ConcludeReview),
         (HOST, Command::Close),
     ]
@@ -57,7 +59,7 @@ fn rf_ses_04_replica_converge_para_o_host_a_cada_passo() {
         }
         assert_eq!(replica.view(), host.view());
     }
-    assert_eq!(rejections, 3);
+    assert_eq!(rejections, 5);
     assert_eq!(host.state(), SessionState::Closed);
     assert_eq!(replica.script(), host.script());
     assert_eq!(replica.applied_events(), host.history().len() as u64);

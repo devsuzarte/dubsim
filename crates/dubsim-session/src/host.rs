@@ -17,6 +17,10 @@ use crate::{
 pub const DEFAULT_MAX_PARTICIPANTS: u32 = 4;
 /// Limite de espectadores por sala (RF-SES-15).
 pub const MAX_SPECTATORS: usize = 16;
+/// Limite de pessoas numa sala na rede (dubladores e quem só assiste).
+pub const LAN_MAX_PARTICIPANTS: u32 = 16;
+/// Tamanho máximo da foto (data URL) de um jogador.
+pub const MAX_AVATAR_CHARS: usize = 400_000;
 
 /// Configuração da sessão.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +34,13 @@ impl SessionConfig {
     pub fn single_player() -> Self {
         Self {
             max_participants: 1,
+        }
+    }
+
+    /// Sala na rede: todos entram sem personagem (assistindo) e dublam ao pegar um.
+    pub fn lan() -> Self {
+        Self {
+            max_participants: LAN_MAX_PARTICIPANTS,
         }
     }
 
@@ -215,6 +226,7 @@ impl HostSession {
                 Command::Leave => Ok(vec![Event::SpectatorLeft {
                     participant: from.clone(),
                 }]),
+                Command::SetAvatar { avatar } => self.plan_avatar(from, avatar),
                 Command::SetRole { spectator } => {
                     self.require_state(cmd)?;
                     if *spectator {
@@ -327,10 +339,12 @@ impl HostSession {
                 let mut events = vec![Event::ParticipantFinished {
                     participant: from.clone(),
                 }];
+                // só quem dubla precisa terminar; quem não tem personagem só assiste
                 let all_finished = self
                     .data
                     .participants
                     .iter()
+                    .filter(|p| self.data.is_dubber(&p.id))
                     .all(|p| &p.id == from || self.data.finished.contains(&p.id));
                 if all_finished {
                     events.extend(self.consolidation_events(ConsolidationTrigger::AllFinished));
@@ -416,14 +430,88 @@ impl HostSession {
                     .data
                     .participants
                     .iter()
+                    .filter(|p| !self.data.offline.contains(&p.id))
                     .all(|p| &p.id == from || self.data.ready_for_results.contains(&p.id));
                 if all_ready {
                     events.push(self.state_change(SessionState::Results));
                 }
                 Ok(events)
             }
+            Command::SetPresence {
+                participant,
+                online,
+            } => {
+                if !self.data.is_participant(participant) && !self.data.is_spectator(participant) {
+                    return Err(reject(
+                        RejectionCode::UnknownParticipant,
+                        format!("«{participant}» não é participante desta sessão."),
+                    ));
+                }
+                if self.data.offline.contains(participant) != *online {
+                    return Ok(vec![]);
+                }
+                Ok(vec![Event::PresenceChanged {
+                    participant: participant.clone(),
+                    online: *online,
+                }])
+            }
+            Command::MarkFinalReady { participant } => {
+                if !self.data.is_participant(participant) && !self.data.is_spectator(participant) {
+                    return Err(reject(
+                        RejectionCode::UnknownParticipant,
+                        format!("«{participant}» não é participante desta sessão."),
+                    ));
+                }
+                if self.data.final_ready.contains(participant) {
+                    return Ok(vec![]);
+                }
+                Ok(vec![Event::FinalReady {
+                    participant: participant.clone(),
+                }])
+            }
+            Command::ReadyToWatch => {
+                if self.data.ready_to_watch.contains(from) {
+                    return Ok(vec![]);
+                }
+                Ok(vec![Event::ParticipantReadyToWatch {
+                    participant: from.clone(),
+                }])
+            }
+            Command::FinalProgress { progress } => {
+                if self.data.final_ready.contains(from) {
+                    return Ok(vec![]);
+                }
+                let progress = (*progress).min(99);
+                if self.data.final_progress.get(from) == Some(&progress) {
+                    return Ok(vec![]);
+                }
+                Ok(vec![Event::FinalProgressChanged {
+                    participant: from.clone(),
+                    progress,
+                }])
+            }
+            Command::SetAvatar { avatar } => self.plan_avatar(from, avatar),
             Command::Close => Ok(vec![self.state_change(SessionState::Closed)]),
         }
+    }
+
+    fn plan_avatar(
+        &self,
+        from: &ParticipantId,
+        avatar: &Option<String>,
+    ) -> Result<Vec<Event>, Rejection> {
+        if let Some(a) = avatar {
+            if !a.starts_with("data:image/") || a.len() > MAX_AVATAR_CHARS {
+                return Err(reject(
+                    RejectionCode::InvalidAvatar,
+                    "A foto precisa ser uma imagem pequena (até 300 KB).",
+                ));
+            }
+        }
+        Ok(vec![Event::AvatarChanged {
+            participant: from.clone(),
+            avatar: avatar.clone(),
+        }])
     }
 
     fn require_state(&self, cmd: &Command) -> Result<(), Rejection> {
@@ -573,7 +661,7 @@ impl HostSession {
                 .data
                 .participants
                 .iter()
-                .filter(|p| &p.id != who)
+                .filter(|p| &p.id != who && self.data.is_dubber(&p.id))
                 .all(|p| self.data.finished.contains(&p.id));
             if remaining_all_finished {
                 events.extend(self.consolidation_events(ConsolidationTrigger::AllFinished));
@@ -585,7 +673,7 @@ impl HostSession {
                 .data
                 .participants
                 .iter()
-                .filter(|p| &p.id != who)
+                .filter(|p| &p.id != who && !self.data.offline.contains(&p.id))
                 .peekable();
             if restantes.peek().is_some()
                 && restantes.all(|p| self.data.ready_for_results.contains(&p.id))
@@ -727,7 +815,11 @@ impl HostSession {
             .data
             .participants
             .iter()
-            .filter(|p| self.data.scene_status.get(&p.id).is_some_and(|s| !s.ready))
+            // só quem dubla precisa da cena; quem assiste recebe a dublagem pronta
+            .filter(|p| {
+                self.data.is_dubber(&p.id)
+                    && self.data.scene_status.get(&p.id).is_some_and(|s| !s.ready)
+            })
             .map(|p| p.name.clone())
             .collect();
         if !sem_cena.is_empty() {

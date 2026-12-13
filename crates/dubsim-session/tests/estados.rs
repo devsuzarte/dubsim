@@ -40,6 +40,14 @@ fn sample_commands() -> Vec<(&'static str, Command)> {
         (HOST, Command::ConcludeReview),
         (ANA, Command::PlayPremiere),
         (ANA, Command::ReadyForResults),
+        (
+            HOST,
+            Command::MarkFinalReady {
+                participant: p(ANA),
+            },
+        ),
+        (ANA, Command::ReadyToWatch),
+        (ANA, Command::FinalProgress { progress: 40 }),
         (HOST, Command::Close),
     ]
 }
@@ -68,7 +76,8 @@ fn expected_allowed(state: SessionState, cmd: &Command) -> bool {
         ),
         S::Recording => matches!(
             name,
-            "leave"
+            "join"
+                | "leave"
                 | "kick"
                 | "claim_character"
                 | "release_character"
@@ -83,9 +92,18 @@ fn expected_allowed(state: SessionState, cmd: &Command) -> bool {
         S::Consolidation => matches!(name, "leave" | "kick" | "close"),
         S::Review => matches!(
             name,
-            "leave" | "kick" | "conclude_review" | "play_premiere" | "ready_for_results" | "close"
+            "join"
+                | "leave"
+                | "kick"
+                | "conclude_review"
+                | "play_premiere"
+                | "ready_for_results"
+                | "mark_final_ready"
+                | "ready_to_watch"
+                | "final_progress"
+                | "close"
         ),
-        S::Results => matches!(name, "leave" | "kick" | "play_premiere" | "close"),
+        S::Results => matches!(name, "join" | "leave" | "kick" | "play_premiere" | "close"),
         S::Closed => false,
     }
 }
@@ -508,4 +526,138 @@ fn rf_ses_16_no_lobby_cada_um_escolhe_dublar_ou_assistir() {
     let mut gravando = two_players_in(SessionState::Recording);
     let r = rejected(&mut gravando, ANA, Command::SetRole { spectator: true });
     assert_eq!(r.code, RejectionCode::InvalidState);
+}
+
+// ------------------------------------------------------- sala na rede (01/12/2026)
+
+fn gravando_ana_e_host() -> dubsim_session::HostSession {
+    let mut host = two_players_with(big_script());
+    ok(&mut host, HOST, Command::StartCharacterSelection);
+    ok(&mut host, HOST, claim("capita"));
+    ok(&mut host, ANA, claim("piloto"));
+    ok(&mut host, ANA, claim("radio"));
+    ok(&mut host, HOST, Command::StartRecording);
+    host
+}
+
+#[test]
+fn rf_ses_15_quem_nao_tem_personagem_nao_segura_a_consolidacao() {
+    let mut host = two_players_with(big_script());
+    ok(&mut host, BETO, join(BETO, "Beto"));
+    ok(&mut host, HOST, Command::StartCharacterSelection);
+    ok(&mut host, HOST, claim("capita"));
+    ok(&mut host, ANA, claim("piloto"));
+    ok(&mut host, ANA, claim("radio"));
+    ok(&mut host, HOST, Command::StartRecording);
+    // Beto não pegou personagem: só assiste
+    ok(&mut host, ANA, Command::FinishRecording);
+    ok(&mut host, HOST, Command::FinishRecording);
+    assert_eq!(host.state(), SessionState::Review);
+}
+
+#[test]
+fn rf_ses_16_presenca_quem_cai_continua_na_sala() {
+    let mut host = gravando_ana_e_host();
+    let ev = ok(
+        &mut host,
+        HOST,
+        Command::SetPresence {
+            participant: p(ANA),
+            online: false,
+        },
+    );
+    assert_eq!(ev.len(), 1);
+    let v = host.view();
+    assert!(v.offline.contains(&p(ANA)));
+    assert!(v.participants.iter().any(|x| x.id == p(ANA)));
+    assert_eq!(v.assignments.get(&c("piloto")), Some(&p(ANA)));
+    // repetir não gera evento; só o host informa
+    let ev = ok(
+        &mut host,
+        HOST,
+        Command::SetPresence {
+            participant: p(ANA),
+            online: false,
+        },
+    );
+    assert!(ev.is_empty());
+    let r = rejected(
+        &mut host,
+        ANA,
+        Command::SetPresence {
+            participant: p(ANA),
+            online: true,
+        },
+    );
+    assert_eq!(r.code, RejectionCode::NotHost);
+    ok(
+        &mut host,
+        HOST,
+        Command::SetPresence {
+            participant: p(ANA),
+            online: true,
+        },
+    );
+    assert!(host.view().offline.is_empty());
+}
+
+#[test]
+fn rf_ses_17_sala_de_espera_final_e_pronto_para_assistir() {
+    let mut host = gravando_ana_e_host();
+    ok(&mut host, HOST, Command::EndRecording);
+    assert_eq!(host.state(), SessionState::Review);
+    ok(&mut host, ANA, Command::FinalProgress { progress: 40 });
+    assert_eq!(host.view().final_progress.get(&p(ANA)), Some(&40));
+    ok(
+        &mut host,
+        HOST,
+        Command::MarkFinalReady {
+            participant: p(ANA),
+        },
+    );
+    ok(&mut host, ANA, Command::ReadyToWatch);
+    let v = host.view();
+    assert!(v.final_ready.contains(&p(ANA)));
+    assert!(
+        v.final_progress.is_empty(),
+        "quem tem tudo sai do progresso"
+    );
+    assert!(v.ready_to_watch.contains(&p(ANA)));
+    // pronto para assistir não muda o estado: quem começa é o host
+    assert_eq!(host.state(), SessionState::Review);
+    assert!(ok(&mut host, ANA, Command::ReadyToWatch).is_empty());
+    ok(&mut host, HOST, Command::ConcludeReview);
+    ok(&mut host, HOST, Command::NewRound);
+    let v = host.view();
+    assert!(v.final_ready.is_empty() && v.ready_to_watch.is_empty());
+}
+
+#[test]
+fn rf_ses_18_foto_do_jogador() {
+    let mut host = two_players();
+    let foto = Some("data:image/png;base64,AAAA".to_string());
+    ok(
+        &mut host,
+        ANA,
+        Command::SetAvatar {
+            avatar: foto.clone(),
+        },
+    );
+    let v = host.view();
+    assert_eq!(
+        v.participants
+            .iter()
+            .find(|x| x.id == p(ANA))
+            .unwrap()
+            .avatar,
+        foto
+    );
+    let r = rejected(
+        &mut host,
+        ANA,
+        Command::SetAvatar {
+            avatar: Some("http://x".into()),
+        },
+    );
+    assert_eq!(r.code, RejectionCode::InvalidAvatar);
 }

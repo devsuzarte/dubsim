@@ -2,6 +2,9 @@
 // Sempre decorativos (aria-hidden): o botão que os contém leva o texto ou o aria-label.
 import type { LucideIcon, LucideProps } from "lucide-react";
 import {
+  Minus,
+  Copy,
+  Crown,
   MessageSquareText,
   Music,
   Maximize,
@@ -51,6 +54,7 @@ import {
   MoreHorizontal,
   AlertTriangle,
   XCircle,
+  Search,
   Info,
   Eye,
   Palette,
@@ -104,6 +108,7 @@ const ICONES = {
   "novo-personagem": UserPlus,
   mais: Plus,
   fechar: X,
+  busca: Search,
   ouvir: Ear,
   fones: Headphones,
   gravar: Circle,
@@ -131,6 +136,12 @@ const ICONES = {
   sistema: Monitor,
   usuario: User,
   sair: LogOut,
+  copiar: Copy,
+  "janela-minimizar": Minus,
+  "janela-maximizar": Square,
+  "janela-restaurar": Copy,
+  coroa: Crown,
+  pessoas: Users,
 } satisfies Record<string, LucideIcon>;
 
 export type NomeIcone = keyof typeof ICONES;

@@ -25,8 +25,8 @@ pub use editor::{EditError, Editor, UNDO_LIMIT};
 pub use mix::{MixItem, MixPlan, MixPurpose, MUTE_MARGIN_MS};
 pub use model::*;
 pub use pacote::{
-    exportar_pacote, importar_pacote, ler_manifesto, Manifesto, PacoteError, EXTENSAO_PACOTE,
-    VERSAO_PACOTE,
+    aplicar_gravacoes, arquivos_das_gravacoes, exportar_gravacoes, exportar_pacote,
+    importar_pacote, ler_manifesto, Manifesto, PacoteError, EXTENSAO_PACOTE, VERSAO_PACOTE,
 };
 pub use persist::{load, recover, save, save_autosave, PersistError, AUTOSAVE_FILE, PROJECT_FILE};
 pub use project::{ProjectError, ORIGINAL_LAYER_NAME};

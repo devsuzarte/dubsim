@@ -434,10 +434,7 @@ fn establish(
             instancia,
         } => {
             if app != APP_TAG {
-                return Err(refuse(
-                    &mut writer,
-                    "o outro lado não é o Simulador de Dublagem".into(),
-                ));
+                return Err(refuse(&mut writer, "o outro lado não é o DUBSIM".into()));
             }
             if protocolo != PROTOCOL_VERSION {
                 return Err(refuse(

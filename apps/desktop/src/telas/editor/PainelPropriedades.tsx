@@ -16,7 +16,7 @@ import {
   type TipoEfeito,
 } from "../../util/efeitos";
 import { mmss } from "../../util/formato";
-import { idCurtoDaCamada } from "./LinhaDoTempo";
+import { idCurtoDaCamada, idDoPersonagem } from "./LinhaDoTempo";
 import type { Ferramenta, Intervalo, Selecao } from "./tipos";
 import { tr } from "../../i18n";
 
@@ -33,6 +33,9 @@ interface Props {
   /** Regravar fica no Estúdio; o editor não leva a ele (edição e dublagem separadas). */
   aoRegravar?: (fala: string) => void;
 }
+
+/** Cadeia sem efeitos (formato 1 do `CadeiaConfig` do Rust). */
+const CADEIA_VAZIA: CadeiaEfeitos = { versao: 1, efeitos: [] };
 
 function valorDoTipo(kind: TipoCamada): string {
   return kind.type === "character" ? `personagem:${kind.character}` : kind.type;
@@ -60,6 +63,7 @@ export function PainelPropriedades(props: Props) {
     selecao?.tipo === "clipe" || selecao?.tipo === "camada" ? p.layers.find((l) => l.id === selecao.camada) : undefined;
   const clipeSel = selecao?.tipo === "clipe" ? camadaSel?.clips.find((k) => k.id === selecao.clipe) : undefined;
   const falaSel = selecao?.tipo === "fala" ? p.lines.find((l) => l.id === selecao.fala) : undefined;
+  const personagemSel = selecao?.tipo === "personagem" ? p.characters.find((c) => c.id === selecao.personagem) : undefined;
 
   return (
     <div className="propriedades">
@@ -140,7 +144,31 @@ export function PainelPropriedades(props: Props) {
         </>
       )}
 
-      {falaSel && <PainelFala {...props} projeto={p} falaId={falaSel.id} />}
+      {falaSel && <PainelFala {...props} projeto={p} falaId={falaSel.id} efeitosRef={efeitosRef} />}
+
+      {personagemSel && (
+        <>
+          <Rotulo>{tr("FAIXA F SELECIONADA")}</Rotulo>
+          <div className="cartao-prop" style={{ borderColor: corDoPersonagem(p, personagemSel.id) }}>
+            <div className="cartao-prop__topo">
+              <span className="quadradinho" style={{ background: corDoPersonagem(p, personagemSel.id) }} aria-hidden="true" />
+              <span className="cartao-prop__titulo">
+                {idDoPersonagem(p, personagemSel.id)} · {personagemSel.name}
+              </span>
+            </div>
+            <p className="texto-suave texto-pequeno">
+              {tr("Os efeitos valem para a voz gravada em todas as falas deste personagem, na estreia e no vídeo final.")}
+            </p>
+          </div>
+          <div ref={efeitosRef}>
+            <Efeitos
+              titulo={tr("EFEITOS DA FAIXA F")}
+              cadeia={p.character_effects?.[personagemSel.id] ?? CADEIA_VAZIA}
+              aoMudar={(c) => props.aoEditar({ type: "set_character_effects", character: personagemSel.id, effects: c })}
+            />
+          </div>
+        </>
+      )}
 
 
     </div>
@@ -169,26 +197,97 @@ function RenomearCamada({ camadaId, nome, aoEditar }: { camadaId: string; nome: 
   );
 }
 
-function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Props & { projeto: Projeto; falaId: string }) {
+/**
+ * Fala selecionada (pedido de 13/12/2026): com Editar (P) ou Selecionar, troca o personagem
+ * (inclusive para um novo) e o texto depois de criada; com Efeitos (E) mostra só os efeitos
+ * desta fala, que valem só para ela (somam-se aos da faixa F).
+ */
+function PainelFala({
+  projeto,
+  falaId,
+  ferramenta,
+  aoEditar,
+  aoEditarProjeto,
+  aoSelecionar,
+  aoRegravar,
+  efeitosRef,
+}: Props & { projeto: Projeto; falaId: string; efeitosRef: React.RefObject<HTMLDivElement | null> }) {
   const fala = projeto.lines.find((l) => l.id === falaId)!;
   const [texto, setTexto] = useState(fala.text);
+  const [personagem, setPersonagem] = useState(fala.character);
+  const [nomeNovo, setNomeNovo] = useState("");
   useEffect(() => setTexto(fala.text), [fala.text]);
+  useEffect(() => setPersonagem(fala.character), [fala.character]);
   const indice = projeto.lines.indexOf(fala) + 1;
   const cor = corDoPersonagem(projeto, fala.character);
+  const soEfeitos = ferramenta === "efeito";
+  const novo = personagem === "__novo__";
+  const mudou = texto !== fala.text || personagem !== fala.character;
+  const podeSalvar = mudou && (!novo || !!nomeNovo.trim());
 
-  const atualizar = (parcial: Partial<{ character: string; text: string }>) =>
-    aoEditar({
+  async function salvar() {
+    if (!podeSalvar) return;
+    let alvo = personagem;
+    if (novo) {
+      const antes = new Set(projeto.characters.map((c) => c.id));
+      const r = await aoEditarProjeto({ type: "add_character", name: nomeNovo.trim() });
+      const criado = r?.projeto.characters.find((c) => !antes.has(c.id));
+      if (!criado) return;
+      alvo = criado.id;
+      setNomeNovo("");
+    }
+    // a fala pode ter mudado de tempo enquanto o popup estava aberto: usa a versão atual
+    await aoEditar({
       type: "update_line",
       line: fala.id,
-      character: parcial.character ?? fala.character,
+      character: alvo,
       start_ms: fala.start_ms,
       end_ms: fala.end_ms,
-      text: parcial.text ?? fala.text,
+      text: texto,
     });
+  }
+
+  const efeitos = (
+    <div ref={efeitosRef}>
+      <Efeitos
+        titulo={soEfeitos ? tr("EFEITOS SÓ DESTA FALA") : tr("EFEITOS DA FALA")}
+        cadeia={projeto.line_effects?.[fala.id] ?? CADEIA_VAZIA}
+        aoMudar={(c) => aoEditar({ type: "set_line_effects", line: fala.id, effects: c })}
+      />
+      <p className="texto-suave texto-mini">
+        {tr("Valem só para a voz gravada nesta fala e somam-se aos efeitos da faixa F do personagem.")}
+      </p>
+    </div>
+  );
+
+  if (soEfeitos) {
+    return (
+      <>
+        <div className="cartao-prop" style={{ borderColor: cor }}>
+          <div className="cartao-prop__topo">
+            <span className="quadradinho" style={{ background: cor }} aria-hidden="true" />
+            <span className="cartao-prop__titulo">
+              {tr("Fala")}{" "}{indice} · {projeto.characters.find((c) => c.id === fala.character)?.name ?? ""} · {mmss(fala.start_ms)}–{mmss(fala.end_ms)}
+            </span>
+          </div>
+          {fala.text && <p className="texto-suave texto-pequeno">“{fala.text}”</p>}
+        </div>
+        {efeitos}
+      </>
+    );
+  }
+
   return (
     <>
       <Rotulo>{tr("FALA SELECIONADA")}</Rotulo>
-      <div className="cartao-prop" style={{ borderColor: cor }}>
+      <form
+        className="cartao-prop"
+        style={{ borderColor: cor }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void salvar();
+        }}
+      >
         <div className="cartao-prop__topo">
           <span className="quadradinho" style={{ background: cor }} aria-hidden="true" />
           <span className="cartao-prop__titulo">
@@ -197,14 +296,21 @@ function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Pro
         </div>
         <label className="campo">
           <span className="campo__rotulo">{tr("Personagem (muda a faixa F)")}</span>
-          <select className="selecao" value={fala.character} onChange={(e) => void atualizar({ character: e.target.value })}>
+          <select className="selecao" value={personagem} onChange={(e) => setPersonagem(e.target.value)}>
             {projeto.characters.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
             ))}
+            <option value="__novo__">{tr("+ Novo personagem…")}</option>
           </select>
         </label>
+        {novo && (
+          <label className="campo">
+            <span className="campo__rotulo">{tr("Nome do novo personagem")}</span>
+            <input className="entrada" value={nomeNovo} autoFocus placeholder={tr("Ex.: Ogro")} onChange={(e) => setNomeNovo(e.target.value)} />
+          </label>
+        )}
         <label className="campo">
           <span className="campo__rotulo">{tr("Texto da fala")}</span>
           <textarea
@@ -212,10 +318,31 @@ function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Pro
             rows={2}
             value={texto}
             onChange={(e) => setTexto(e.target.value)}
-            onBlur={() => texto !== fala.text && void atualizar({ text: texto })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void salvar();
+              }
+            }}
           />
         </label>
         <div className="linha-botoes">
+          <button type="submit" className="botao botao--laranja botao--pequeno" disabled={!podeSalvar}>
+            {tr("Salvar alterações")}
+          </button>
+          {mudou && (
+            <button
+              type="button"
+              className="botao botao--fantasma botao--pequeno"
+              onClick={() => {
+                setTexto(fala.text);
+                setPersonagem(fala.character);
+                setNomeNovo("");
+              }}
+            >
+              {tr("Desfazer alterações")}
+            </button>
+          )}
           {aoRegravar && (
             <button type="button" className="botao botao--ciano botao--pequeno" onClick={() => aoRegravar(fala.id)}>
               {tr("Regravar fala")}</button>
@@ -229,7 +356,8 @@ function PainelFala({ projeto, falaId, aoEditar, aoSelecionar, aoRegravar }: Pro
           >
             {tr("Excluir fala")}</button>
         </div>
-      </div>
+      </form>
+      {efeitos}
     </>
   );
 }

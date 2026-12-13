@@ -17,7 +17,7 @@ import { useEscolherImagem } from "../componentes/EscolherImagem";
 import { Icone, type NomeIcone } from "../componentes/Icone";
 import { Modal } from "../componentes/Modal";
 import { PerfilAparencia } from "../componentes/PerfilAparencia";
-import { EntrarEmSala } from "../componentes/EntrarEmSala";
+import { EntrarEmSala, VoltarParaSala } from "../componentes/EntrarEmSala";
 import { tr, trn } from "../i18n";
 import type { ProjetoAberto, ProjetoResumo } from "../tipos/projeto";
 import { COR, corDaClassificacao } from "../util/cores";
@@ -31,6 +31,11 @@ const VISOES: { id: Visao; icone: NomeIcone; nome: string }[] = [
   { id: "compacta", icone: "compacta", nome: "Compacta" },
 ];
 const CHAVE_VISAO = "dubsim.biblioteca.visao";
+
+/** Texto para comparar na busca: minúsculo e sem acentos. */
+function semAcento(t: string): string {
+  return t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
 
 function visaoSalva(): Visao {
   try {
@@ -47,6 +52,8 @@ export function Inicio() {
   const { urlDaImagem } = useAparencia();
   const [biblioteca, setBiblioteca] = useState<ProjetoResumo[] | null>(null);
   const [escolhida, setEscolhida] = useState<string | null>(null);
+  // busca na biblioteca (pedido de 02/12/2026): pelo nome da cena, sem acento nem maiúscula
+  const [busca, setBusca] = useState("");
   const { rodar, ocupado } = useAcao();
   const [importando, setImportando] = useState(false);
   const [criar, setCriar] = useState(false);
@@ -233,6 +240,8 @@ export function Inicio() {
   }
 
   const cena = biblioteca?.find((b) => b.pasta === escolhida) ?? null;
+  const termo = semAcento(busca.trim());
+  const filtradas = (biblioteca ?? []).filter((r) => !termo || semAcento(r.nome).includes(termo));
   const prontaParaDublar = !!cena && cena.falas > 0;
   const doMenu = menu ? biblioteca?.find((x) => x.pasta === menu.pasta) : undefined;
   const capaPropria = (r?: ProjetoResumo) => !!r?.capa && !/[\\/]\.miniatura\.jpg$/.test(r.capa);
@@ -241,7 +250,7 @@ export function Inicio() {
     <div className="tela tela--inicio" ref={raiz}>
       {seletor}
       <main className="inicio2">
-        <section className="inicio2__topo">
+        <section className="inicio2__topo" data-tauri-drag-region>
           <div className="heroi">
             <div className="marca2 js-entrada" aria-label="DUBSIM">
               <span className="marca2__logo" aria-hidden="true">
@@ -256,6 +265,7 @@ export function Inicio() {
             </h1>
           </div>
           <div className="inicio2__acoes">
+            <div className="inicio2__perfil-linha">
             <button
               type="button"
               className="perfil perfil--botao perfil--grande js-entrada"
@@ -271,12 +281,13 @@ export function Inicio() {
               </span>
               <Icone nome="ajustes" tamanho={16} />
             </button>
+            </div>
             <div className="heroi__acoes">
-              <button type="button" className="botao botao--contorno" onClick={() => void importarVideo()} disabled={importando}>
-                <Icone nome="pacote" tamanho={16} /> {importando ? tr("Importando…") : tr("Importar vídeo")}
-              </button>
-              <button type="button" className="botao botao--laranja" onClick={() => setCriar(true)} disabled={importando}>
+              <button type="button" className="botao botao--contorno" onClick={() => setCriar(true)} disabled={importando}>
                 <Icone nome="mais" tamanho={16} /> {tr("Criar novo vídeo")}
+              </button>
+              <button type="button" className="botao botao--laranja" onClick={() => void importarVideo()} disabled={importando}>
+                <Icone nome="pacote" tamanho={16} /> {importando ? tr("Importando…") : tr("Importar vídeo")}
               </button>
             </div>
           </div>
@@ -289,6 +300,18 @@ export function Inicio() {
                 {tr("Sua biblioteca")}
                 {biblioteca && <span className="biblioteca2__conta">{biblioteca.length}</span>}
               </h2>
+              <label className="busca-cena">
+                <Icone nome="busca" tamanho={16} />
+                <input
+                  type="search"
+                  className="busca-cena__campo"
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && setBusca("")}
+                  placeholder={tr("Buscar cena")}
+                  aria-label={tr("Buscar cena na biblioteca")}
+                />
+              </label>
               <div className="visoes" role="radiogroup" aria-label={tr("Visualização da biblioteca")}>
                 {VISOES.map((v) => (
                   <button
@@ -314,8 +337,14 @@ export function Inicio() {
                   <p className="texto-suave">{tr("Nenhuma cena ainda. Use \"Importar vídeo\" (.dub) ou \"Criar novo vídeo\".")}</p>
                 </div>
               )}
+              {biblioteca && biblioteca.length > 0 && filtradas.length === 0 && (
+                <div className="biblioteca2__vazia" role="status">
+                  <Icone nome="busca" tamanho={28} />
+                  <p className="texto-suave">{tr("Nenhuma cena com «{busca}».", { busca: busca.trim() })}</p>
+                </div>
+              )}
               <ul className={`cenas2 cenas2--${visao}`} role="listbox" aria-label={tr("Cenas da biblioteca")}>
-                {biblioteca?.map((r) => {
+                {filtradas.map((r) => {
                   const sel = r.pasta === escolhida;
                   const capa = r.capa ? urlDaImagem(r.capa) : "";
                   return (
@@ -427,7 +456,6 @@ export function Inicio() {
                 </div>
               </div>
             </aside>
-            {cena && <p className="texto-suave texto-mini biblioteca__dica">{tr("Botão direito na cena para editar, renomear ou remover.")}</p>}
           </div>
         </div>
       </main>
@@ -534,6 +562,7 @@ export function Inicio() {
 
       <PerfilAparencia aberto={perfilAberto} aoFechar={() => setPerfilAberto(false)} />
       <EntrarEmSala aberto={entrarAberto} aoFechar={() => setEntrarAberto(false)} />
+      <VoltarParaSala />
     </div>
   );
 }

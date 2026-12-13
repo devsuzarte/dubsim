@@ -23,6 +23,7 @@ export type Tela =
   | { nome: "editor" }
   | { nome: "estudio"; fala?: string }
   | { nome: "sala"; aba: "amigos" | "entrar" }
+  | { nome: "espera" }
   | { nome: "resultado" };
 
 export interface EventoDeJogo {
