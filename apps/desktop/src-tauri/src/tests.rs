@@ -846,7 +846,9 @@ fn rf_prj_15_pasta_das_cenas_troca_e_mantem_as_antigas() {
     assert!(outro_disco.is_dir(), "a pasta é criada se faltar");
     let nova = app.importar_mp4(&mp4).unwrap();
     assert!(
-        Path::new(&nova.pasta).starts_with(std::fs::canonicalize(&outro_disco).unwrap()),
+        Path::new(&nova.pasta).starts_with(super::app::sem_prefixo_verbatim(
+            &std::fs::canonicalize(&outro_disco).unwrap()
+        )),
         "a cena nova vai para a pasta escolhida: {}",
         nova.pasta
     );
@@ -883,4 +885,23 @@ fn rf_prj_15_pasta_relativa_ou_sem_escrita_e_recusada() {
     assert!(app.definir_pasta_das_cenas(Some(&arquivo)).is_err());
     let cfg = app.pasta_das_cenas();
     assert_eq!(cfg.atual, cfg.padrao, "nada mudou");
+}
+
+/// RF-PRJ-15: no Windows o `canonicalize` devolve `\\?\D:\...`; o WebView não carrega o vídeo
+/// por esse caminho, então a pasta das cenas e a pasta do projeto aberto ficam sem o prefixo.
+#[test]
+fn rf_prj_15_pasta_sem_prefixo_verbatim_do_windows() {
+    use super::app::sem_prefixo_verbatim;
+    assert_eq!(
+        sem_prefixo_verbatim(Path::new(r"\\?\D:\DUBSIM\Projects")),
+        Path::new(r"D:\DUBSIM\Projects")
+    );
+    assert_eq!(
+        sem_prefixo_verbatim(Path::new(r"\\?\UNC\servidor\cenas")),
+        Path::new(r"\\servidor\cenas")
+    );
+    assert_eq!(
+        sem_prefixo_verbatim(Path::new("/home/x/DUBSIM")),
+        Path::new("/home/x/DUBSIM")
+    );
 }

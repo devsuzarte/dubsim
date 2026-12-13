@@ -134,7 +134,21 @@ pub fn validar_pasta_das_cenas(pasta: &Path) -> Resultado<PathBuf> {
         "O DUBSIM não consegue gravar nessa pasta. Escolha outra ou outro disco.".to_string()
     })?;
     let _ = fs::remove_file(&teste);
-    Ok(fs::canonicalize(pasta).unwrap_or_else(|_| pasta.to_path_buf()))
+    // não usa canonicalize: no Windows ele devolve \\?\D:\..., caminho que o WebView não
+    // abre ("Não foi possível carregar o vídeo", 13/12/2026)
+    Ok(sem_prefixo_verbatim(pasta))
+}
+
+/// Tira o prefixo `\\?\` (e `\\?\UNC\`) que o `canonicalize` do Windows põe nos caminhos.
+pub fn sem_prefixo_verbatim(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(resto) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{resto}"))
+    } else if let Some(resto) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(resto)
+    } else {
+        p.to_path_buf()
+    }
 }
 
 fn trava<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -362,6 +376,8 @@ impl App {
         projeto: Project,
         somente_leitura: bool,
     ) -> ProjetoAberto {
+        // sem o prefixo \\?\ do Windows: o WebView não carrega o vídeo por esse caminho
+        let pasta = sem_prefixo_verbatim(&pasta);
         self.emissor.liberar_pasta(&pasta);
         let loader = Arc::new(FolderLoader::from_project(pasta.clone(), &projeto));
         let ativo = ProjetoAtivo {
@@ -868,14 +884,19 @@ impl App {
 
     /// Onde as próximas cenas (e os takes delas) serão guardadas.
     pub fn pasta_projetos(&self) -> PathBuf {
-        trava(&self.pasta_projetos).clone()
+        sem_prefixo_verbatim(&trava(&self.pasta_projetos))
     }
 
     /// Pastas lidas pela biblioteca: a atual primeiro, depois a padrão e as usadas antes
     /// (as cenas que já estavam nelas não somem ao trocar de pasta).
     fn raizes_da_biblioteca(&self) -> Vec<PathBuf> {
         let mut r = vec![self.pasta_projetos(), self.pastas.projetos.clone()];
-        r.extend(ler_config_pastas(&self.pastas.dados).anteriores);
+        r.extend(
+            ler_config_pastas(&self.pastas.dados)
+                .anteriores
+                .iter()
+                .map(|p| sem_prefixo_verbatim(p)),
+        );
         let mut vistas = std::collections::BTreeSet::new();
         r.retain(|p| {
             let chave = fs::canonicalize(p).unwrap_or_else(|_| p.clone());
